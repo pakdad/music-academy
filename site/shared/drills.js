@@ -1,14 +1,27 @@
 // The drills on the home page (the service worker caches these pages too).
 // instrument: which instrument section it belongs to ('any' = all); audience: which editions show it;
 // noStats: the page keeps no per-question sessions, so the home page shows no count for it.
-// icon: a drill icon in shared/icons.js; section: its group on the home page (SECTIONS).
+// icon: a drill icon in shared/icons.js; section: its group on the home page (SECTIONS), or one per instrument
+// ({ piano: 'harmony', guitar: 'chords' }); hash: the page takes #piano or #guitar from the home page's tab.
 self.SECTIONS = [['tools', 'Tune and find your way'], ['lookup', 'Look it up'], ['read', 'Read music'], ['harmony', 'Harmony'], ['chords', 'Chords'], ['hands', 'Right hand'], ['play', 'Play pieces'], ['time', 'Rhythm and time']];
 self.DRILLS = [
   {
-    id: 'chord-book', path: 'drills/chord-book/', instrument: 'any', audience: ['adult'], noStats: true,
+    id: 'chord-book', path: 'drills/chord-book/', instrument: 'any', audience: ['adult'], noStats: true, hash: true,
     name: 'Chord book', icon: 'chord-book', section: 'lookup',
     about: 'Look up any chord on the piano or the guitar: its notes, the usual and the easy way to play it, two-hand and barre shapes, inversions and other bass notes, with fingers.',
     de: { name: "Akkordbuch", about: "Jeden Akkord auf Klavier oder Gitarre nachschlagen: seine Töne, die übliche und die leichte Spielweise, Griffe für zwei Hände und Barrégriffe, Umkehrungen und andere Basstöne, mit Fingersatz." },
+  },
+  {
+    id: 'circle-of-fifths', path: 'drills/circle-of-fifths/', instrument: 'any', audience: ['adult'],
+    name: 'Circle of fifths', icon: 'circle-of-fifths', section: 'lookup',
+    about: 'Every key on one circle: tap a key for its signature, scale, chords and neighbours, then quiz yourself until you can find your way round without the names.',
+    de: { name: "Quintenzirkel", about: "Alle Tonarten auf einem Kreis: tippe eine Tonart an für Vorzeichen, Tonleiter, Akkorde und Nachbarn, dann frag dich ab, bis du dich ohne die Namen zurechtfindest." },
+  },
+  {
+    id: 'famous-progressions', path: 'drills/famous-progressions/', instrument: 'any', audience: ['adult'], noStats: true, hash: true,
+    name: 'Famous progressions', icon: 'famous-progressions', section: { piano: 'harmony', guitar: 'chords' },
+    about: 'The four chords of pop, the 12-bar blues, ii–V–I, Pachelbel\'s Canon and more, in any key: see them, hear them, and play along while every chord is checked.',
+    de: { name: "Bekannte Akkordfolgen", about: "Die vier Pop-Akkorde, der 12-taktige Blues, ii–V–I, Pachelbels Kanon und mehr, in jeder Tonart: ansehen, anhören und mitspielen, wobei jeder Akkord geprüft wird." },
   },
   {
     id: 'note-reading', path: 'drills/note-reading/', instrument: 'piano', audience: ['adult'],

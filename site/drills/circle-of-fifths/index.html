@@ -1,0 +1,328 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#17161a">
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="icon" href="/icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<link rel="stylesheet" href="/shared/app.css">
+<script src="/shared/edition.js"></script>
+<script src="/shared/i18n-de.js"></script>
+<script src="/shared/i18n.js"></script>
+<title>Circle of fifths</title>
+</head>
+<body>
+<div id="app"></div>
+<script src="/shared/theory.js"></script>
+<script src="/shared/glyphs.js"></script>
+<script src="/shared/staff.js"></script>
+<script src="/shared/audio.js"></script>
+<script src="/shared/input.js"></script>
+<script src="/shared/icons.js"></script>
+<script src="/shared/ui.js"></script>
+<script src="/shared/toolbox.js"></script>
+<script>
+// The circle of fifths. Explore: tap a key to see its signature, scale and chords, where its neighbours are and how
+// they relate, and hear it. Quiz: answer by tapping the circle (which key has three flats, the relative minor of E♭,
+// a fifth above A), with the names on the circle shown or hidden. Items: "sig|rel|up|down:<fifths>:<M|m>".
+(() => {
+  const T = Theory, { h } = UI;
+  const describe = item => {
+    const [kind, f, m] = item.split(':');
+    const key = UI.keyName({ fifths: +f, minor: m === 'm' });
+    return { sig: t('{key}: its signature', { key }), rel: t('{key}: its relative key', { key }), up: t('{key}: a fifth up', { key }), down: t('{key}: a fifth down', { key }) }[kind];
+  };
+  const page = UI.page({ drill: 'circle-of-fifths', title: t('Circle of fifths'), keyboard: false, tools: ['stats'], describe, onSettings: () => next() });
+  const stage = page.el.prompt.parentElement;
+  stage.className = 'stage wide cof';
+  stage.replaceChildren();
+  const nn = n => UI.noteName(n);
+  const deNames = UI.prefs.names === 'de';
+
+  // ---------- state ----------
+  const saved = UI.store.get('cof', {});
+  const validKey = k => k && Number.isInteger(k.fifths) && Math.abs(k.fifths) <= 7 ? { fifths: k.fifths, minor: !!k.minor } : null;
+  const S = {
+    mode: saved.mode === 'quiz' ? 'quiz' : 'explore',
+    key: validKey(saved.key) || { fifths: 0, minor: false },
+    kinds: Array.isArray(saved.kinds) && saved.kinds.length ? saved.kinds : ['sig', 'rel', 'fifth'],
+    keys: ['major', 'minor', 'both'].includes(saved.keys) ? saved.keys : 'major',
+    names: !!saved.names,
+  };
+  function parseKey(s) {
+    const m = /^([A-G])(#|b)?(m?)$/.exec(s || '');
+    if (!m) return null;
+    const n = T.parse(m[1] + (m[2] || '') + '4');
+    for (let f = -7; f <= 7; f++) { const k = T.keyTonic(f, !!m[3]); if (k.step === n.step && k.alter === n.alter) return { fifths: f, minor: !!m[3] }; }
+    return null;
+  }
+  const keyText = k => T.name(T.keyTonic(k.fifths, k.minor), { ascii: true }) + (k.minor ? 'm' : '');
+  function fromHash() { const k = parseKey(decodeURIComponent(location.hash.slice(1))); if (k) { S.key = k; S.mode = 'explore'; } }
+  function save() {
+    UI.store.set('cof', { mode: S.mode, key: S.key, kinds: S.kinds, keys: S.keys, names: S.names });
+    if (S.mode === 'explore') history.replaceState(null, '', '#' + encodeURIComponent(keyText(S.key)));
+    else history.replaceState(null, '', location.pathname);
+  }
+  fromHash();
+
+  // ---------- names ----------
+  const tonic = k => T.keyTonic(k.fifths, k.minor);
+  const short = k => { const n = nn(tonic(k)); return k.minor ? (deNames ? n.toLowerCase() : n + 'm') : n; };
+  const sigText = f => f === 0 ? t('no ♯ or ♭') : `${Math.abs(f)} ${f > 0 ? '♯' : '♭'}`;
+  const sigNotes = f => T.keySignature(f).map(a => nn(T.note(a.step, a.alter))).join(' ');
+  const dimOf = p => { const k = T.circleKey(p); const r = T.transpose(tonic(k), 6, 11); return nn(r) + '°'; };
+
+  // ---------- the circle ----------
+  // rings: M major keys (outside), m their relative minors, d the diminished chord of each major key (vii°)
+  const RING = { M: [152, 218], m: [96, 152], d: [60, 96] };
+  const rad = p => (p * 30 - 90) * Math.PI / 180;
+  const pt = (r, p) => [Math.round(r * Math.cos(rad(p)) * 10) / 10, Math.round(r * Math.sin(rad(p)) * 10) / 10];
+  function sectorPath(r0, r1, p) {
+    const [x0, y0] = pt(r1, p - 0.5), [x1, y1] = pt(r1, p + 0.5), [x2, y2] = pt(r0, p + 0.5), [x3, y3] = pt(r0, p - 0.5);
+    return `M${x0} ${y0}A${r1} ${r1} 0 0 1 ${x1} ${y1}L${x2} ${y2}A${r0} ${r0} 0 0 0 ${x3} ${y3}Z`;
+  }
+  // the numerals of a key's chords around it: { 'M3': 'IV', … }
+  function family(k) {
+    const p = T.circlePos(k.fifths), at = (ring, d) => ring + T.mod(p + d, 12);
+    return k.minor
+      ? { [at('m', 0)]: 'i', [at('m', -1)]: 'iv', [at('m', 1)]: 'v', [at('M', 0)]: 'III', [at('M', -1)]: 'VI', [at('M', 1)]: 'VII', [at('d', 0)]: 'ii°' }
+      : { [at('M', 0)]: 'I', [at('M', -1)]: 'IV', [at('M', 1)]: 'V', [at('m', 0)]: 'vi', [at('m', -1)]: 'ii', [at('m', 1)]: 'iii', [at('d', 0)]: 'vii°' };
+  }
+  let marks = {};           // quiz: { 'M3': 'good' | 'bad' }
+  let revealed = new Set(); // quiz with hidden names: the sectors answered so far
+  function wheel() {
+    const quiz = S.mode === 'quiz';
+    const fam = quiz ? {} : family(S.key);
+    const sel = quiz ? null : (S.key.minor ? 'm' : 'M') + T.circlePos(S.key.fifths);
+    const shows = id => !quiz || S.names || id.endsWith('M0') || id.endsWith('m0') || id.endsWith('d0') || revealed.has(id);
+    const out = [];
+    const text = (x, y, cls, s) => `<text x="${x}" y="${y}" class="${cls}" text-anchor="middle" dominant-baseline="central">${s}</text>`;
+    for (const ring of ['M', 'm', 'd']) for (let p = 0; p < 12; p++) {
+      const id = ring + p;
+      const [r0, r1] = RING[ring];
+      const cls = ['sec', ring, fam[id] ? 'fam' : '', id === sel ? 'sel' : '', marks[id] || ''].filter(Boolean).join(' ');
+      const label = ring === 'd' ? dimOf(p) : short(T.circleKey(p, ring === 'm'));
+      out.push(`<path class="${cls}" d="${sectorPath(r0, r1, p)}" data-id="${id}" role="button" aria-label="${shows(id) ? label : t('a key')}"/>`);
+      if (!shows(id)) continue;
+      const on = id === sel ? ' on' : '';
+      const mid = (r0 + r1) / 2;
+      if (ring === 'd') { out.push(text(...pt(mid, p), 'nd' + on + (fam[id] ? ' strong' : ''), label)); continue; }
+      const alt = T.enharmonicKey(T.circleKey(p, ring === 'm'));
+      const big = ring === 'M' ? 'nM' : 'nm';
+      if (alt) {
+        out.push(text(...pt(mid + (ring === 'M' ? 4 : 3), p), big + on, label));
+        out.push(text(...pt(mid - (ring === 'M' ? 17 : 15), p), 'alt' + on, short(alt)));
+        if (fam[id]) out.push(text(...pt(r1 - (ring === 'M' ? 10 : 8), p), 'num' + on, fam[id]));
+      } else if (fam[id]) {
+        // the numeral sits above the name, upright, wherever the sector is
+        const [x, y] = pt(mid, p), up = ring === 'M' ? 13 : 10;
+        out.push(text(x, y + up * 0.55, big + on, label), text(x, y - up, 'num' + on, fam[id]));
+      } else out.push(text(...pt(mid, p), big + on, label));
+    }
+    // the signature of each position, outside
+    if (!quiz || S.names) for (let p = 0; p < 12; p++) {
+      const k = T.circleKey(p), alt = T.enharmonicKey(k);
+      const s = p === 0 ? '0' : alt ? [k, alt].sort((a, b) => b.fifths - a.fifths).map(x => sigText(x.fifths).replace(' ', '')).join(' / ') : sigText(k.fifths).replace(' ', '');
+      out.push(text(...pt(236, p), 'sig', s));
+    }
+    // the hub: the key chosen (explore) or a hint for the direction (quiz)
+    out.push(`<circle class="hub" r="${RING.d[0] - 2}"/>`);
+    if (quiz) out.push(text(0, -12, 'hub-dir', t('♯ clockwise')), text(0, 12, 'hub-dir', t('♭ anticlockwise')));
+    else out.push(text(0, -10, 'hub-name', short(S.key)), text(0, 18, 'hub-sig', sigText(S.key.fifths)));
+    return `<svg viewBox="-252 -252 504 504" role="group" aria-label="${t('Circle of fifths')}">${out.join('')}</svg>`;
+  }
+
+  // ---------- layout ----------
+  const top = h('div', { class: 'cof-top' });
+  const qbox = h('div', { class: 'cof-q' }, page.el.prompt, page.el.feedback);
+  const wheelEl = h('div', { class: 'cof-wheel' });
+  const panel = h('div', { class: 'cof-panel' });
+  const more = h('details', { class: 'card block cof-more' });
+  stage.append(top, qbox, h('div', { class: 'cof-main' }, wheelEl, panel), more);
+
+  wheelEl.addEventListener('click', e => {
+    const id = e.target.closest?.('[data-id]')?.dataset.id;
+    if (!id) return;
+    const ring = id[0], p = +id.slice(1);
+    if (S.mode === 'quiz') return tapQuiz(ring, p);
+    Sound.unlock();
+    if (ring === 'd') { playChord(T.transpose(tonic(T.circleKey(p)), 6, 11), 'dim'); return; }
+    const same = T.circlePos(S.key.fifths) === p && S.key.minor === (ring === 'm');
+    if (!same) S.key = T.circleKey(p, ring === 'm');
+    drawExplore();
+    playChord(tonic(S.key), S.key.minor ? 'min' : 'maj');
+  });
+
+  // ---------- sound ----------
+  function playChord(root, type) {
+    const r = { ...root, octave: 4 };
+    if (T.midi(r) > 66) r.octave = 3;
+    Sound.chord(T.chord(r, type).map(T.midi), { dur: 1.4 });
+  }
+  const scaleOf = k => T.scale({ ...tonic(k), octave: T.midi({ ...tonic(k), octave: 4 }) > 66 ? 3 : 4 }, k.minor ? 'naturalMinor' : 'major');
+  function playScale(k) { Sound.unlock(); Sound.sequence(scaleOf(k).map(n => [T.midi(n)]), { gap: 0.32, dur: 0.6 }); }
+  function playCadence(k) {
+    Sound.unlock();
+    const cs = T.voice((k.minor ? ['i', 'iv', 'V', 'i'] : ['I', 'IV', 'V', 'I']).map(n => T.romanChord(k, n)));
+    Sound.sequence(cs.map(c => [T.midi(c.bass), ...c.upper.map(T.midi)]), { gap: 0.9, dur: 0.85 });
+  }
+
+  // ---------- explore ----------
+  function relRow(icon, k, what) {
+    k = T.nearKey(k);
+    return h('button', { class: 'cof-rel', onclick: () => { S.key = k; drawExplore(); Sound.unlock(); playChord(tonic(k), k.minor ? 'min' : 'maj'); } },
+      h('span', { class: 'cof-rel-icon' }, icon), h('span', {}, h('b', {}, UI.keyName(k)), h('small', {}, what)), h('span', { class: 'muted cof-rel-sig' }, sigText(k.fifths)));
+  }
+  function drawExplore() {
+    save();
+    marks = {};
+    wheelEl.innerHTML = wheel();
+    const k = S.key, f = k.fifths;
+    const alt = T.enharmonicKey(k);
+    const instrument = UI.store.get('instrument', 'piano') === 'guitar' ? 'guitar' : 'piano';
+    // the chords of the key, from the scale (minor: the natural minor, with V and vii° from the harmonic minor)
+    const chords = T.diatonic(k).map(n => ({ n, c: T.romanChord(k, n, 4) }));
+    const chordBtns = h('div', { class: 'cof-chords' }, chords.map(({ n, c }) => h('button', { class: 'cof-chord', onclick: () => { Sound.unlock(); playChord(c.root, c.type); } },
+      h('i', {}, n), h('b', {}, UI.chordName(c.root, c.type)))));
+    const book = h('p', { class: 'cof-book' }, h('span', { class: 'muted' }, t('In the chord book:') + ' '),
+      ...chords.flatMap(({ c }, i) => [i ? ' · ' : '', h('a', { href: '/drills/chord-book/#' + instrument + '/' + encodeURIComponent(T.chordName(c.root, c.type, { ascii: true })) }, UI.chordName(c.root, c.type))]));
+    const staff = h('div', { class: 'cof-staff', html: Staff.svg({ clef: 'treble', key: f, items: scaleOf(k).map(n => ({ notes: [n] })), spacing: 5.4, ledgers: 1 }) });
+    panel.replaceChildren(
+      h('div', { class: 'card block cof-key' },
+        h('h2', {}, UI.keyName(k)),
+        h('p', { class: 'cof-sig' }, f === 0 ? t('No sharps or flats.') : t('Signature: {sig} ({notes})', { sig: sigText(f), notes: sigNotes(f) }),
+          alt ? h('span', {}, ' · ', h('button', { class: 'linkbtn', onclick: () => { S.key = alt; drawExplore(); } }, t('also written as {key}', { key: UI.keyName(alt) }))) : null),
+        staff,
+        h('div', { class: 'row left' },
+          h('button', { class: 'btn', onclick: () => playScale(k) }, UI.ilabel('play', k.minor ? t('The scale (natural minor)') : t('The scale'))),
+          h('button', { class: 'btn ghost', onclick: () => playCadence(k) }, UI.ilabel('play', k.minor ? 'i – iv – V – i' : 'I – IV – V – I'))),
+        h('h3', {}, t('Its chords')), chordBtns,
+        k.minor ? h('p', { class: 'muted cof-small' }, t('In minor the 7th note is often raised (harmonic minor): that makes v a major V, the strong way home.')) : null,
+        book,
+        h('h3', {}, t('Its neighbours')),
+        h('div', { class: 'cof-rels' },
+          relRow('↻', { fifths: f + 1, minor: k.minor }, k.minor ? t('a fifth up: one step clockwise') : t('the dominant (V), a fifth up: one step clockwise')),
+          relRow('↺', { fifths: f - 1, minor: k.minor }, k.minor ? t('a fifth down: one step anticlockwise') : t('the subdominant (IV), a fifth down: one step anticlockwise')),
+          relRow('◎', { fifths: f, minor: !k.minor }, k.minor ? t('the relative major: same signature, on the outer ring') : t('the relative minor: same signature, on the inner ring')),
+          relRow('⇄', { fifths: f + (k.minor ? 3 : -3), minor: !k.minor }, k.minor ? t('the parallel major: same tonic, three steps clockwise') : t('the parallel minor: same tonic, three steps anticlockwise'))),
+        h('a', { class: 'btn primary cof-go', href: '/drills/famous-progressions/#' + instrument + '//' + encodeURIComponent(keyText(k)) }, UI.ilabel('chevron', t('Famous progressions in {key}', { key: UI.keyName(k) })))));
+  }
+
+  // how the circle works (and the order of the sharps and flats)
+  more.replaceChildren(
+    h('summary', {}, h('b', {}, t('How the circle works'))),
+    h('ul', {},
+      h('li', {}, t('Clockwise, each key is a fifth above the one before and has one more sharp (or one flat fewer). Anticlockwise, each is a fifth below, with one more flat.')),
+      h('li', {}, t('The inner ring holds the relative minor keys: the same signature, a minor third lower.')),
+      h('li', {}, t('Neighbours share six of their seven notes, so music moves easily between them. A key\'s chords sit together: I, IV and V side by side, ii, iii and vi below them, vii° in the middle.')),
+      h('li', {}, t('At the bottom the sharp side meets the flat side: {pairs} are the same keys, written in two ways.', { pairs: [[5, -7], [6, -6], [-5, 7]].map(([a, b]) => `${short({ fifths: a })} = ${short({ fifths: b })}`).join(', ') })),
+      h('li', {}, t('The sharps come in the order {sharps}; the flats in the reverse order, {flats}.', { sharps: T.keySignature(7).map(a => nn(T.note(a.step, a.alter))).join(' '), flats: T.keySignature(-7).map(a => nn(T.note(a.step, a.alter))).join(' ') })),
+      h('li', {}, t('A sentence to remember the order of the sharps: Father Charles Goes Down And Ends Battle. Backwards for the flats: Battle Ends And Down Goes Charles\' Father.'))));
+
+  // ---------- quiz ----------
+  const KINDS = [['sig', t('Signatures')], ['rel', t('Relative keys')], ['fifth', t('A fifth up or down')]];
+  let q = null, wait = false;
+  function items() {
+    const out = [];
+    const modes = S.keys === 'both' ? ['M', 'm'] : [S.keys === 'minor' ? 'm' : 'M'];
+    for (const m of modes) for (let f = -7; f <= 7; f++) {
+      if (S.kinds.includes('sig')) out.push(`sig:${f}:${m}`);
+      if (S.kinds.includes('rel')) out.push(`rel:${f}:${m}`);
+      if (S.kinds.includes('fifth')) out.push(`up:${f}:${m}`, `down:${f}:${m}`);
+    }
+    return out;
+  }
+  function drawQuizPanel() {
+    const chips = h('div', { class: 'seg' });
+    for (const [id, label] of KINDS) {
+      const on = S.kinds.includes(id);
+      chips.append(h('button', { class: on ? 'on' : '', 'aria-pressed': on ? 'true' : 'false', onclick: () => {
+        const set = new Set(S.kinds);
+        if (set.has(id)) { if (set.size > 1) set.delete(id); } else set.add(id);
+        S.kinds = KINDS.map(x => x[0]).filter(x => set.has(x)); save(); drawQuizPanel(); next();
+      } }, label));
+    }
+    const seg = (options, get, set) => h('div', { class: 'seg' }, options.map(([v, label]) => h('button', { class: get() === v ? 'on' : '', onclick: () => { set(v); save(); drawQuizPanel(); next(); } }, label)));
+    panel.replaceChildren(h('div', { class: 'card block cof-qset' },
+      h('h3', {}, t('Questions')), chips,
+      h('h3', {}, t('Keys')), seg([['major', t('Major')], ['minor', t('Minor')], ['both', t('Both')]], () => S.keys, v => { S.keys = v; }),
+      h('h3', {}, t('Names on the circle')), seg([[true, t('Shown')], [false, t('Hidden')]], () => S.names, v => { S.names = v; }),
+      h('p', { class: 'muted cof-small' }, S.names ? t('With the names shown you learn where the keys are. Hide them when you know the way round.') : t('Only C and A minor are named, at the top. Each right answer fills in its place.'))));
+  }
+  function answerOf(kind, k) {
+    const p = T.circlePos(k.fifths), ring = k.minor ? 'm' : 'M';
+    if (kind === 'sig') return { ring, p };
+    if (kind === 'rel') return { ring: k.minor ? 'M' : 'm', p };
+    return { ring, p: T.mod(p + (kind === 'up' ? 1 : -1), 12) };
+  }
+  function next() {
+    if (S.mode !== 'quiz') return;
+    page.clearFlash();
+    const item = page.pick(items(), { target: 3000, avoid: q ? [q.item] : [] });
+    const [kind, f, m] = item.split(':');
+    const k = { fifths: +f, minor: m === 'm' };
+    const ans = answerOf(kind, k);
+    const target = kind === 'sig' ? k : kind === 'rel' ? { fifths: k.fifths, minor: !k.minor } : T.nearKey({ fifths: k.fifths + (kind === 'up' ? 1 : -1), minor: k.minor });
+    q = { item, kind, k, ans, target, missed: false };
+    marks = {};
+    wait = false;
+    const key = `<b>${UI.keyName(k)}</b>`;
+    const mode = k.minor ? t('minor') : t('major');
+    page.el.prompt.innerHTML = {
+      sig: t('Tap the {mode} key with <b>{sig}</b>', { mode, sig: sigText(k.fifths) }),
+      rel: k.minor ? t('Tap the relative major of {key}', { key }) : t('Tap the relative minor of {key}', { key }),
+      up: t('Tap the key a fifth above {key}', { key }) + (k.minor ? '' : `<small>${t('its dominant')}</small>`),
+      down: t('Tap the key a fifth below {key}', { key }) + (k.minor ? '' : `<small>${t('its subdominant')}</small>`),
+    }[kind];
+    page.ask(item);
+    wheelEl.innerHTML = wheel();
+  }
+  function tip() {
+    const name = `<b>${UI.keyName(q.target)}</b>`;
+    if (q.kind === 'sig') {
+      const steps = q.k.fifths === 0 ? t('C major and A minor are at the top.') : q.k.fifths > 0 ? t('Count clockwise from C, one sharp per step.') : t('Count anticlockwise from C, one flat per step.');
+      return t('It\'s {key}.', { key: name }) + ' ' + steps + (q.k.minor ? ' ' + t('Minor keys are on the inner ring, below their relative major.') : '');
+    }
+    if (q.kind === 'rel') return t('It\'s {key}: relative keys share their signature, on the same spoke of the circle.', { key: name });
+    return t('It\'s {key}: a fifth {dir} is one step {way}.', { key: name, dir: q.kind === 'up' ? t('up') : t('down'), way: q.kind === 'up' ? t('clockwise') : t('anticlockwise') });
+  }
+  function tapQuiz(ring, p) {
+    if (!q || wait) return;
+    const id = ring + p;
+    if (ring === q.ans.ring && p === q.ans.p) {
+      if (!q.missed) page.answer(true);
+      wait = true;
+      marks = { [id]: 'good' };
+      revealed.add(id);
+      wheelEl.innerHTML = wheel();
+      page.flash(true, q.missed ? '' : UI.keyName(q.target));
+      setTimeout(next, q.missed ? 1100 : 700);
+    } else {
+      if (!q.missed) page.answer(false);
+      q.missed = true;
+      marks[id] = 'bad';
+      wheelEl.innerHTML = wheel();
+      page.flash(false, tip());
+    }
+  }
+
+  // ---------- modes ----------
+  function draw() {
+    save();
+    const modeSeg = h('div', { class: 'seg cof-mode', role: 'tablist' }, [['explore', t('Explore')], ['quiz', t('Quiz')]].map(([v, label]) =>
+      h('button', { role: 'tab', class: S.mode === v ? 'on' : '', 'aria-selected': S.mode === v ? 'true' : 'false', onclick: () => { if (S.mode !== v) { S.mode = v; draw(); } } }, label)));
+    top.replaceChildren(modeSeg, h('p', { class: 'muted' }, S.mode === 'quiz' ? t('Answer by tapping the circle.') : t('Tap a key to see its signature, its chords and its neighbours. The inner rings are the minor keys and the diminished chords.')));
+    document.body.classList.toggle('cof-exploring', S.mode === 'explore');
+    qbox.hidden = S.mode !== 'quiz';
+    more.hidden = S.mode === 'quiz';
+    if (S.mode === 'quiz') { revealed = new Set(); drawQuizPanel(); next(); } else drawExplore();
+  }
+  addEventListener('hashchange', () => { fromHash(); draw(); });
+  draw();
+  self.__state = () => ({ S, q });
+})();
+</script>
+</body>
+</html>

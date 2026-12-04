@@ -1,0 +1,438 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#17161a">
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="icon" href="/icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<link rel="stylesheet" href="/shared/app.css">
+<script src="/shared/edition.js"></script>
+<script src="/shared/i18n-de.js"></script>
+<script src="/shared/i18n.js"></script>
+<title>Famous progressions</title>
+</head>
+<body>
+<div id="app"></div>
+<script src="/shared/theory.js"></script>
+<script src="/shared/glyphs.js"></script>
+<script src="/shared/staff.js"></script>
+<script src="/shared/score.js"></script>
+<script src="/shared/audio.js"></script>
+<script src="/shared/input.js"></script>
+<script src="/shared/keyboard.js"></script>
+<script src="/shared/icons.js"></script>
+<script src="/shared/ui.js"></script>
+<script src="/shared/transport.js"></script>
+<script src="/shared/guitar.js"></script>
+<script src="/shared/mic.js"></script>
+<script src="/shared/chordbook.js"></script>
+<script src="/shared/progressions.js"></script>
+<script src="/shared/toolbox.js"></script>
+<script>
+// Famous progressions: pick one (the four chords of pop, the 12-bar blues, ii–V–I, Pachelbel's Canon …) and a key,
+// see it as a chord chart, in notation (piano) or as chord boxes (guitar), hear it, and play along with the metronome.
+// Playing along, every chord is checked: what was played on the MIDI keyboard (piano) or heard by the microphone
+// (guitar). The address keeps the choice (#guitar/blues/A).
+(() => {
+  const T = Theory, CB = ChordBook, P = Progressions, { h } = UI;
+  const page = UI.page({ drill: 'famous-progressions', title: t('Famous progressions'), hud: false, keyboard: { lo: 36, hi: 84 }, tools: ['mic', 'midi', 'keyboard'], onSettings: () => {} });
+  const stage = page.el.prompt.parentElement;
+  stage.className = 'stage wide fp';
+  stage.replaceChildren();
+  document.body.classList.add('fp-page');
+  const [micBtn, midiBtn, kbBtn] = document.querySelector('.bar .tools').children;
+  const nn = n => UI.noteName(n);
+  const sym = c => CB.symbol(c, nn);
+  const ascii = c => CB.symbol(c, n => T.name(n, { ascii: true })).replace(/♭/g, 'b');
+
+  // ---------- what is shown ----------
+  const saved = UI.store.get('famous', {});
+  const S = {
+    instrument: saved.instrument || (UI.store.get('instrument', 'piano') === 'guitar' ? 'guitar' : 'piano'),
+    id: P.byId(saved.id) ? saved.id : 'axis',
+    keys: { major: P.parseKey(saved.keys?.major) ? saved.keys.major : 'C', minor: P.parseKey(saved.keys?.minor) ? saved.keys.minor : 'Am' },
+    bpm: saved.bpm || 80,
+    backing: !!saved.backing,
+    check: saved.check !== false,
+    easy: !!saved.easy,
+  };
+  const prog = () => P.byId(S.id);
+  const keyNow = () => P.parseKey(S.keys[prog().minor ? 'minor' : 'major']);
+  function fromHash() {
+    const m = /^#(piano|guitar)(?:\/([\w-]*))?(?:\/([A-G][#b]?m?))?$/.exec(decodeURIComponent(location.hash));
+    if (!m) return;
+    S.instrument = m[1];
+    const key = m[3] ? P.parseKey(m[3]) : null;
+    if (m[2] && P.byId(m[2])) S.id = m[2];
+    else if (key && key.minor !== prog().minor) S.id = P.LIST.find(p => p.minor === key.minor).id; // a key from the circle of fifths: a progression in its mode
+    if (key && key.minor === prog().minor) S.keys[key.minor ? 'minor' : 'major'] = P.keyText(key);
+  }
+  function save() {
+    UI.store.set('famous', { instrument: S.instrument, id: S.id, keys: S.keys, bpm: S.bpm, backing: S.backing, check: S.check, easy: S.easy });
+    history.replaceState(null, '', `#${S.instrument}/${S.id}/${encodeURIComponent(P.keyText(keyNow()))}`);
+  }
+  fromHash();
+
+  // guitar shapes, worked out once per chord
+  const shapesMemo = new Map();
+  const shapesOf = c => { const k = ascii(c); if (!shapesMemo.has(k)) shapesMemo.set(k, CB.guitar(c)); return shapesMemo.get(k); };
+  const bigBarre = s => s.barres.some(b => b.finger === 1 && b.from - b.to >= 3);
+  function shapeFor(c) {
+    const all = shapesOf(c);
+    const usual = all.find(s => s.cat === 'usual' && s.id !== 'slash') || all[0];
+    return (S.easy && all.find(s => s.cat === 'easy')) || usual;
+  }
+  // every chord of the progression in this key has a grip without a full barre
+  const noBarre = (p, key) => P.chords(p, key).every(x => !bigBarre(shapeFor(x.chord)));
+
+  // the progression in the chosen key: chords voiced for the piano, shaped for the guitar
+  let cur = null;
+  function compute() {
+    const p = prog(), key = keyNow();
+    const list = P.voice(P.chords(p, key));
+    for (const x of list) { x.id = ascii(x.chord); x.shape = shapeFor(x.chord); }
+    cur = { p, key, list };
+  }
+
+  // ---------- sound ----------
+  const midisOf = x => S.instrument === 'guitar' ? x.shape.notes.filter(Boolean).map(n => n.midi) : [...x.lh, ...x.rh].map(n => n.midi);
+  function sound(x, { when = null, dur = 1.6, vel = 0.6 } = {}) {
+    Sound.unlock();
+    const o = when !== null ? { when, dur, vel } : { dur, vel };
+    if (S.instrument === 'guitar') Sound.strum(midisOf(x), o); else Sound.chord(midisOf(x), o);
+  }
+
+  // ---------- the layout ----------
+  const picker = h('section', { class: 'fp-pick' });
+  const head = h('section', { class: 'card fp-head' });
+  const ctl = h('section', { class: 'card fp-ctl' });
+  const chart = h('section', { class: 'fp-chart', 'aria-label': t('Chord chart') });
+  const view = h('section', { class: 'fp-view' });
+  stage.append(picker, head, ctl, chart, view);
+
+  // the instrument, then the progressions in groups
+  function drawPicker() {
+    const instr = h('div', { class: 'instr cb-instr', role: 'tablist' });
+    for (const [id, label] of [['piano', t('Piano')], ['guitar', t('Guitar')]]) {
+      instr.append(h('button', { role: 'tab', class: 'instr-btn' + (S.instrument === id ? ' on' : ''), 'aria-selected': S.instrument === id ? 'true' : 'false',
+        onclick: () => { stop(); S.instrument = id; draw(); } }, Icons.el(id, 24), h('span', {}, label)));
+    }
+    const groups = h('div', { class: 'cb-types' });
+    for (const [gid, gname] of P.GROUPS) {
+      const row = h('div', { class: 'cb-tgroup' });
+      for (const p of P.LIST.filter(x => x.group === gid)) {
+        const on = p.id === S.id;
+        row.append(h('button', { class: 'cb-type fp-prog' + (on ? ' on' : ''), 'aria-pressed': on ? 'true' : 'false', onclick: () => { stop(); S.id = p.id; draw(); } },
+          h('b', {}, t(p.name)), h('small', {}, short(p))));
+      }
+      groups.append(h('div', { class: 'cb-tg' }, h('span', { class: 'cb-tg-name' }, t(gname)), row));
+    }
+    picker.replaceChildren(instr, groups);
+  }
+  // the numerals on one line: all of them up to eight chords, else the chords it is made of
+  function short(p) {
+    const all = P.bars(p).flat();
+    if (all.length <= 8) return all.map(P.shown).join(' – ');
+    return t('{n} bars: {chords}', { n: P.bars(p).length, chords: [...new Set(all)].map(P.shown).join(' ') });
+  }
+
+  const keyLabel = k => nn(T.keyTonic(k.fifths, k.minor)) + (k.minor ? 'm' : '');
+  function drawHead() {
+    const { p, key } = cur;
+    const keys = h('div', { class: 'fp-keys', role: 'group', 'aria-label': t('Key') });
+    const guitar = S.instrument === 'guitar';
+    for (const k of P.keys(p.minor)) {
+      const on = k.fifths === key.fifths;
+      const easy = guitar && noBarre(p, k);
+      keys.append(h('button', { class: 'cb-root fp-key' + (on ? ' on' : '') + (easy ? ' easy' : ''), 'aria-pressed': on ? 'true' : 'false',
+        title: UI.keyName(k) + (easy ? ' · ' + t('no full barre chords') : ''),
+        onclick: () => { stop(); S.keys[p.minor ? 'minor' : 'major'] = P.keyText(k); draw(); } }, keyLabel(k)));
+    }
+    const offList = !P.keys(p.minor).some(k => k.fifths === key.fifths);
+    const circle = h('a', { class: 'chip', href: '/drills/circle-of-fifths/#' + encodeURIComponent(P.keyText(key)) }, Icons.el('circle-of-fifths', 18), h('b', {}, t('{key} on the circle of fifths', { key: UI.keyName(key) })));
+    head.replaceChildren(...[
+      h('div', { class: 'fp-title' }, h('h2', {}, t(p.name)), h('div', { class: 'fp-numerals' }, P.bars(p).map(b => b.map(P.shown).join(' ')).join('  |  '))),
+      h('p', { class: 'fp-about' }, t(p.about)),
+      p.songs.length ? h('p', { class: 'fp-songs' }, h('b', {}, t('Heard in')), ' ', p.songs.join(' · '), h('span', { class: 'muted' }, ' ' + t('(often in another key)'))) : null,
+      h('div', { class: 'fp-keyline' }, h('span', { class: 'fp-label' }, t('Key')), keys),
+      h('div', { class: 'fp-links' },
+        offList ? h('span', { class: 'chip' }, h('b', {}, UI.keyName(key))) : null,
+        guitar ? h('span', { class: 'muted fp-legend' }, h('span', { class: 'fp-dot' }), t('no full barre chords')) : null,
+        circle)].filter(Boolean));
+  }
+
+  // ---------- controls: listen, play along, tempo, options; what sounds now and next ----------
+  const status = h('div', { class: 'pstatus fp-status', 'aria-live': 'polite' });
+  const result = h('div', { class: 'fp-result' });
+  const lastRound = h('div', { class: 'fp-round' });
+  const now = h('div', { class: 'fp-now' });
+  const dots = h('div', { class: 'beats' }, [0, 1, 2, 3].map(i => h('span', { class: i === 0 ? 'first' : '' })));
+  let listenBtn, playBtn;
+  const bestKey = () => `${S.instrument}:${S.id}`;
+  function drawBest() {
+    const b = UI.store.get('famous:best', {})[bestKey()];
+    result.textContent = b ? t('Your best: {ok} of {n} chords right', { ok: b.ok, n: b.n }) : '';
+    lastRound.textContent = '';
+  }
+  function drawCtl() {
+    const guitar = S.instrument === 'guitar';
+    listenBtn = h('button', { class: 'btn', onclick: () => (run && run.mode === 'listen' ? stop() : start('listen')) }, UI.ilabel('play', t('Listen')));
+    playBtn = h('button', { class: 'btn primary big', onclick: () => (run && run.mode === 'play' ? stop() : start('play')) }, UI.ilabel('metronome', t('Play along')));
+    const out = h('span', { class: 'num' }, `♩ = ${S.bpm}`);
+    const tempo = h('input', { type: 'range', min: 40, max: 160, value: S.bpm, 'aria-label': t('Tempo'), oninput: e => { S.bpm = +e.target.value; out.textContent = `♩ = ${S.bpm}`; save(); }, onchange: () => { if (run) start(run.mode); } });
+    const tgl = (key, label) => h('label', { class: 'tgl' }, h('input', { type: 'checkbox', checked: S[key], onchange: e => { S[key] = e.target.checked; save(); stop(); drawCtl(); } }), label);
+    const opts = h('div', { class: 'ctl fp-opts' },
+      tgl('backing', t('Chords sound along')),
+      tgl('check', guitar ? t('Check my chords (microphone)') : t('Check my chords (MIDI or the keys below)')));
+    if (guitar) {
+      const seg = h('div', { class: 'seg', role: 'group', 'aria-label': t('Shapes') });
+      for (const [v, label] of [[false, t('Usual shapes')], [true, t('Easy shapes')]]) seg.append(h('button', { class: S.easy === v ? 'on' : '', onclick: () => { S.easy = v; stop(); draw(); } }, label));
+      opts.append(seg);
+    }
+    const note = h('p', { class: 'muted fp-note' }, !S.check ? '' : guitar && S.backing ? t('While the chords sound along, the microphone would hear them too: switch them off to have your playing checked.')
+      : guitar ? t('Strum each chord as it comes; the microphone checks it.') : t('Play each chord on its first beat (or keep it held from before).'));
+    ctl.replaceChildren(
+      h('div', { class: 'fp-ctl-row' }, playBtn, listenBtn, h('div', { class: 'ctl tempo' }, h('span', {}, t('Tempo')), tempo, out)),
+      opts, note,
+      h('div', { class: 'fp-live' }, now, h('div', { class: 'fp-side' }, dots, status, lastRound, result)));
+    drawBest();
+  }
+  function setButtons() {
+    if (!playBtn) return;
+    playBtn.replaceChildren(run && run.mode === 'play' ? UI.ilabel('stop', t('Stop')) : UI.ilabel('metronome', t('Play along')));
+    listenBtn.replaceChildren(run && run.mode === 'listen' ? UI.ilabel('stop', t('Stop')) : UI.ilabel('play', t('Listen')));
+  }
+  const box = (x, label) => CB.boxSvg(x.shape, { left: Guitar.settings().left, name: nn, label });
+  function drawNow(i) {
+    const L = cur.list, x = L[Math.max(0, i)], nx = L[(Math.max(0, i) + 1) % L.length];
+    const guitar = S.instrument === 'guitar';
+    now.replaceChildren(...[
+      h('div', { class: 'fp-now-chord' }, h('small', {}, t('Now')), h('b', {}, sym(x.chord)), h('i', {}, x.shown)),
+      guitar ? h('div', { class: 'fp-now-box', html: box(x, sym(x.chord)) }) : null,
+      h('div', { class: 'fp-now-chord next' }, h('small', {}, t('Then')), h('b', {}, sym(nx.chord)), h('i', {}, nx.shown)),
+      guitar ? h('div', { class: 'fp-now-box next', html: box(nx, sym(nx.chord)) }) : null].filter(Boolean));
+  }
+
+  // ---------- the chord chart: one cell per bar ----------
+  function drawChart() {
+    chart.replaceChildren();
+    const bars = [];
+    cur.list.forEach((x, i) => (bars[x.bar] ||= []).push([x, i]));
+    for (const b of bars) chart.append(h('div', { class: 'fp-bar' }, b.map(([x, i]) =>
+      h('button', { class: 'fp-chord', 'data-i': i, title: t('Listen'), onclick: () => { if (!run) { sound(x); highlight(i); } } }, h('b', {}, sym(x.chord)), h('i', {}, x.shown)))));
+  }
+
+  // ---------- piano: the progression in notation, the keys on the keyboard below; guitar: the shapes ----------
+  let score = null; // { el, byChord: [[event indices]] }
+  const DUR = { 4: '1', 2: '2', 1: '4' };
+  function drawView() {
+    view.replaceChildren();
+    score = null;
+    if (S.instrument === 'piano') {
+      const el = h('div', { class: 'card score-card fp-score' });
+      view.append(h('h3', {}, Icons.el('notes', 20), t('In notation')), el,
+        h('p', { class: 'muted fp-foot' }, t('The left hand plays the root, the right hand the chord, each chord as close to the last as it goes. The keys light up on the keyboard below.')));
+      drawScore(el);
+    } else {
+      const seen = new Map();
+      for (const x of cur.list) if (!seen.has(x.id)) seen.set(x.id, { x, numerals: new Set() });
+      for (const x of cur.list) seen.get(x.id).numerals.add(x.shown);
+      const grid = h('div', { class: 'cb-grid gtr' });
+      for (const { x, numerals } of seen.values()) {
+        const card = h('article', { class: 'card cb-card fp-shape', 'data-id': x.id },
+          h('header', {}, h('div', {}, h('b', {}, sym(x.chord)), h('span', { class: 'muted' }, [...numerals].join(' · '))),
+            h('a', { class: 'iconbtn', href: '/drills/chord-book/#guitar/' + encodeURIComponent(x.id), title: t('More ways to play it in the chord book'), 'aria-label': t('More ways to play it in the chord book') }, Icons.el('book'))),
+          h('div', { class: 'cb-boxwrap', html: box(x, sym(x.chord)), title: t('Listen'), onclick: () => sound(x) }));
+        grid.append(card);
+      }
+      const g = Guitar.settings();
+      view.append(h('h3', {}, Icons.el('guitar', 20), t('The shapes')), grid,
+        h('p', { class: 'muted fp-foot' }, t('Shapes for standard tuning (E A D G B E). Numbers are fingers: 1 index, 2 middle, 3 ring, 4 little.') +
+          (g.tuning !== 'standard' || g.capo ? ' ' + t('Your guitar is set to another tuning or a capo; these shapes ignore that.') : '')));
+    }
+  }
+  function drawScore(el) {
+    const { list, key } = cur;
+    const voices = { rh: [], lh: [] };
+    let bar = 0;
+    for (const x of list) {
+      if (x.bar !== bar) { voices.rh.push('|'); voices.lh.push('|'); bar = x.bar; }
+      const d = DUR[x.beats];
+      voices.rh.push(x.rh.map(n => T.name(n.note, { ascii: true, octave: true })).join('+') + ':' + d + '=' + sym(x.chord).replace(/\s/g, ''));
+      voices.lh.push(T.name(x.lh[0].note, { ascii: true, octave: true }) + ':' + d);
+    }
+    const width = Math.max(44, Math.min(110, Math.round((el.clientWidth || 900) / 10.5)));
+    const L = Score.layout({ key: key.fifths, time: [4, 4], rh: voices.rh.join(' '), lh: voices.lh.join(' ') }, { width });
+    el.innerHTML = L.svg;
+    const byChord = list.map(x => L.events.filter(e => !e.rest && Math.abs(e.t - x.at) < 1e-6).map(e => e.i));
+    score = { el, byChord };
+  }
+  let resizeTimer = null;
+  addEventListener('resize', () => { clearTimeout(resizeTimer); resizeTimer = setTimeout(() => { if (score && !run) drawScore(score.el); }, 200); });
+
+  // ---------- which chord is sounding: chart, notation, shapes, keyboard ----------
+  function highlight(i) {
+    chart.querySelectorAll('.fp-chord').forEach(b => b.classList.toggle('cur', +b.dataset.i === i));
+    if (score) score.el.querySelectorAll('.ev').forEach(g => g.classList.toggle('cur', i >= 0 && score.byChord[i].includes(+g.dataset.i)));
+    const x = cur.list[i];
+    view.querySelectorAll('.fp-shape').forEach(c => c.classList.toggle('on', !!x && c.dataset.id === x.id));
+    if (page.kb) { page.kb.clear(); if (x && S.instrument === 'piano') for (const m of midisOf(x)) page.kb.mark(m, 'hint'); }
+    drawNow(i);
+  }
+  // each chord shows how it went the last time round
+  function mark(i, res) {
+    const b = chart.querySelector(`.fp-chord[data-i="${i}"]`);
+    if (b) { b.classList.remove('good', 'bad', 'none'); b.classList.add(res); }
+    if (score) score.el.querySelectorAll('.ev').forEach(g => { if (score.byChord[i].includes(+g.dataset.i)) { g.classList.remove('good', 'bad'); g.classList.add(res === 'good' ? 'good' : 'bad'); } });
+  }
+  function clearMarks() {
+    chart.querySelectorAll('.fp-chord').forEach(b => b.classList.remove('good', 'bad', 'none'));
+    if (score) score.el.querySelectorAll('.ev').forEach(g => g.classList.remove('good', 'bad'));
+  }
+
+  // ---------- listening and playing along ----------
+  let run = null;
+  function start(mode) {
+    stop();
+    Sound.unlock();
+    const L = cur.list, total = P.length(cur.p), spb = 60 / S.bpm;
+    const countIn = mode === 'play' ? 4 : 0;
+    const guitar = S.instrument === 'guitar';
+    const listening = mode === 'play' && S.check && !(guitar && S.backing);
+    const backing = mode === 'listen' || S.backing;
+    const at = new Map(L.map((x, i) => [x.at, i]));
+    const tr = Transport.create({
+      bpm: S.bpm,
+      onStep: (s, time) => {
+        if (mode === 'play') Sound.click(time, s % 4 === 0 ? 2 : 1, s < countIn ? 1 : 0.6);
+        const b = s - countIn;
+        if (b < 0 || (mode === 'listen' && b >= total) || !backing) return;
+        const pos = b % total, vel = mode === 'listen' ? 0.6 : 0.38;
+        if (at.has(pos)) { const x = L[at.get(pos)]; sound(x, { when: time, dur: x.beats * spb * 0.92, vel }); }
+        else if (guitar) { const x = L.find(y => y.beats === 4 && pos === y.at + 2); if (x) sound(x, { when: time, dur: 2 * spb * 0.9, vel: vel * 0.75 }); } // the guitar strums again on beat 3
+      },
+    });
+    run = { mode, tr, countIn, total, listening, notes: [], onsets: [], judged: 0, ok: 0, last: -1, raf: 0 };
+    if (listening && guitar) { Mic.start(); Mic.wantChroma(true); run.chroma = true; run.shapes = [...new Map(L.map(x => [x.id, { id: x.id, frets: x.shape.frets }])).values()]; }
+    clearMarks();
+    status.textContent = '';
+    tr.start();
+    setButtons();
+    run.raf = requestAnimationFrame(loop);
+    if (mode === 'play') ctl.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }
+  function stop() {
+    if (!run) return;
+    run.tr.stop();
+    cancelAnimationFrame(run.raf);
+    if (run.chroma) Mic.wantChroma(false);
+    run = null;
+    setButtons();
+    dots.querySelectorAll('span').forEach(s => s.classList.remove('on'));
+    highlight(-1);
+  }
+  // the chord sounding at a point in the progression (in beats)
+  const chordAt = pos => { const L = cur.list; let i = 0; while (i + 1 < L.length && L[i + 1].at <= pos) i++; return i; };
+  function loop() {
+    if (!run) return;
+    const beat = run.tr.beatNow() - run.countIn;
+    const spans = dots.querySelectorAll('span');
+    if (beat < 0) {
+      status.innerHTML = `<span class="countin">${Math.min(4, Math.floor(-beat) + 1)}</span>`;
+      spans.forEach((s, k) => s.classList.toggle('on', k === T.mod(Math.floor(beat), 4)));
+    } else {
+      if (run.mode === 'listen' && beat >= run.total) { stop(); return; }
+      const n = Math.floor(beat / run.total), pos = beat - n * run.total;
+      const i = chordAt(pos), g = n * cur.list.length + i;
+      if (g !== run.last) {
+        run.last = g;
+        highlight(i);
+        status.textContent = run.mode === 'play' ? t('Round {n} · bar {bar}', { n: n + 1, bar: cur.list[i].bar + 1 }) : t('Bar {n}', { n: cur.list[i].bar + 1 });
+      }
+      spans.forEach((s, k) => s.classList.toggle('on', k === Math.floor(pos) % 4));
+    }
+    if (run.listening) judgeDue();
+    if (run) run.raf = requestAnimationFrame(loop);
+  }
+
+  // each chord is judged once its time is over: piano, the notes played (or still held) in it; guitar, what the
+  // microphone heard in the first moments after the change
+  function judgeDue() {
+    const L = cur.list, n = L.length;
+    for (;;) {
+      const g = run.judged, i = g % n, round = Math.floor(g / n), x = L[i];
+      const b0 = run.countIn + round * run.total + x.at;
+      const t0 = run.tr.perfOf(b0), t1 = run.tr.perfOf(b0 + x.beats);
+      const piano = S.instrument === 'piano';
+      const lat = piano ? UI.prefs.latency || 0 : 0;
+      const w = Math.min(420, t1 - t0 - 100);
+      if (performance.now() < (piano ? t1 - 150 + lat + 40 : t0 + w + 160)) return;
+      const res = piano ? judgePiano(x, t0 + lat, t1 + lat) : judgeGuitar(x, t0, w);
+      if (i === 0) run.ok = 0;
+      mark(i, res);
+      if (res === 'good') run.ok++;
+      run.judged++;
+      if (i === n - 1) roundDone(run.ok, n, round);
+    }
+  }
+  function judgePiano(x, a, b) {
+    const c = x.chord;
+    const hit = run.notes.filter(m => (m.on >= a - 150 && m.on < b - 150) || (m.on < a - 150 && (m.off === null || m.off > a + 120)));
+    if (!hit.length) return 'none';
+    const pcs = new Set(hit.map(m => T.mod(m.midi, 12)));
+    return CB.needed(c).every(p => pcs.has(p)) && [...pcs].every(p => c.pcs.includes(p)) ? 'good' : 'bad';
+  }
+  function judgeGuitar(x, t0, w) {
+    if (!run.onsets.some(o => o >= t0 - 150 && o <= t0 + w)) return 'none';
+    const chroma = Mic.chromaBetween(t0 - 20, t0 + w);
+    if (!chroma) return 'none';
+    const r = Guitar.recognise(chroma, run.shapes);
+    return r.best && r.best.id === x.id && r.score >= 0.7 ? 'good' : 'bad';
+  }
+  function roundDone(ok, n, round) {
+    const all = UI.store.get('famous:best', {});
+    const b = all[bestKey()];
+    const better = !b || ok / n > b.ok / b.n;
+    if (better) { all[bestKey()] = { ok, n }; UI.store.set('famous:best', all); drawBest(); }
+    lastRound.textContent = t('Round {n}: {ok} of {total} chords right', { n: round + 1, ok, total: n }) + (better && b ? ' · ' + t('New best!') : '');
+  }
+  Input.on(e => {
+    if (!run || !run.listening || S.instrument !== 'piano') return;
+    if (e.type === 'on') run.notes.push({ midi: e.midi, on: e.time, off: null });
+    else { const m = [...run.notes].reverse().find(x => x.midi === e.midi && x.off === null); if (m) m.off = e.time; }
+  });
+  Mic.on('onset', o => { if (run && run.chroma) run.onsets.push(o.time); });
+
+  // ---------- drawing everything ----------
+  function draw() {
+    save();
+    compute();
+    const guitar = S.instrument === 'guitar';
+    micBtn.style.display = guitar ? '' : 'none';
+    midiBtn.style.display = kbBtn.style.display = guitar ? 'none' : '';
+    page.el.keys.style.display = guitar ? 'none' : '';
+    dispatchEvent(new Event('resize')); // the corner button moves above the keyboard, or back down
+    document.title = `${t(cur.p.name)} · ${t('Famous progressions')} · ${(self.EDITION || {}).name || 'Music Academy'}`;
+    drawPicker();
+    drawHead();
+    drawCtl();
+    drawChart();
+    drawView();
+    highlight(-1);
+  }
+
+  addEventListener('keydown', e => {
+    if (e.code !== 'Space' || e.target.closest?.('dialog, input, button, a, select')) return;
+    e.preventDefault();
+    run ? stop() : start('play');
+  });
+  document.addEventListener('visibilitychange', () => { if (document.hidden) stop(); });
+  addEventListener('hashchange', () => { stop(); fromHash(); draw(); });
+  draw();
+  self.__state = () => ({ S, cur, run });
+})();
+</script>
+</body>
+</html>

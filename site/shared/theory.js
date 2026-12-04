@@ -111,6 +111,19 @@
     return out;
   }
 
+  // ---------- the circle of fifths ----------
+  // position 0..11 clockwise from C at the top: each step clockwise is a fifth up and one more sharp (one flat fewer)
+  const circlePos = fifths => mod(fifths, 12);
+  // the key a position is usually named by: up to six sharps (F♯ at the bottom), then D♭ to F with flats
+  const circleKey = (pos, minor = false) => ({ fifths: mod(pos, 12) <= 6 ? mod(pos, 12) : mod(pos, 12) - 12, minor });
+  // the same key under its other name (B = C♭, F♯ = G♭, D♭ = C♯), if that needs no more than seven sharps or flats
+  function enharmonicKey(key) {
+    const f = key.fifths > 0 ? key.fifths - 12 : key.fifths + 12;
+    return key.fifths !== 0 && Math.abs(f) <= 7 ? { fifths: f, minor: key.minor } : null;
+  }
+  // a key beyond seven sharps or flats, under the name you'd use (G♯ major → A♭ major)
+  const nearKey = key => (Math.abs(key.fifths) > 7 ? { fifths: key.fifths - 12 * Math.sign(key.fifths), minor: key.minor } : key);
+
   // ---------- scales ----------
   const SCALES = {
     major:         { name: 'major',          de: 'Dur',              steps: [0, 2, 4, 5, 7, 9, 11] },
@@ -276,7 +289,7 @@
 
   self.Theory = {
     LETTERS, NATURAL, mod, note, dia, fromDia, midi, pc, same, parse, transpose, spell, name, germanName,
-    keyTonic, keyAlter, keySignature, keyName, keys,
+    keyTonic, keyAlter, keySignature, keyName, keys, circlePos, circleKey, enharmonicKey, nearKey,
     SCALES, scale, scaleFifths,
     CHORDS, TRIADS, SEVENTHS, chord, chordName, pcSet, sameSet, identify, chordQuality,
     NUMERALS, roman, parseRoman, degreeRoot, romanChord, diatonic, PROGRESSIONS, voice,

@@ -130,68 +130,9 @@
   }
 
   // ---------- drawings ----------
-  // a stretch of piano keyboard with the chord's keys and fingers (right hand filled, left hand outlined)
-  function keyboard(v) {
-    const marks = new Map();
-    for (const x of v.lh || []) marks.set(x.midi, { hand: 'lh', finger: x.finger });
-    for (const x of v.rh || []) marks.set(x.midi, { hand: 'rh', finger: x.finger });
-    const ms = [...marks.keys()];
-    let lo = Math.min(...ms), hi = Math.max(...ms);
-    lo -= T.mod(lo, 12); hi += 11 - T.mod(hi, 12);
-    if (hi - lo < 23) hi = lo + 23;
-    const BLACK = [1, 3, 6, 8, 10];
-    const W = 20, H = 86, BW = 12, BH = 54;
-    const x = {}; let n = 0;
-    for (let m = lo; m <= hi; m++) if (!BLACK.includes(T.mod(m, 12))) x[m] = n++ * W;
-    const out = [];
-    const dot = (m, cx, cy) => {
-      const k = marks.get(m);
-      return `<g class="kf ${k.hand}"><circle cx="${cx}" cy="${cy}" r="7.5"/><text x="${cx}" y="${cy + 4}" text-anchor="middle">${k.finger}</text></g>`;
-    };
-    for (let m = lo; m <= hi; m++) if (x[m] !== undefined) {
-      out.push(`<rect class="k white${marks.has(m) ? ' on ' + marks.get(m).hand : ''}" data-m="${m}" x="${x[m] + 0.5}" y="0.5" width="${W - 1}" height="${H}" rx="2.5"/>`);
-      if (T.mod(m, 12) === 0) out.push(`<text class="kl" x="${x[m] + W / 2}" y="${H + 12}" text-anchor="middle">C${m / 12 - 1}</text>`);
-    }
-    for (let m = lo; m <= hi; m++) if (x[m] === undefined) out.push(`<rect class="k black${marks.has(m) ? ' on ' + marks.get(m).hand : ''}" data-m="${m}" x="${x[m - 1] + W - BW / 2}" y="0.5" width="${BW}" height="${BH}" rx="2"/>`);
-    for (const m of ms) out.push(x[m] !== undefined ? dot(m, x[m] + W / 2, H - 13) : dot(m, x[m - 1] + W, BH - 11));
-    const width = n * W + 1;
-    return `<svg class="cb-kb" viewBox="0 0 ${width} ${H + 16}" role="img" aria-label="${t('Keyboard')}">${out.join('')}</svg>`;
-  }
-
-  // a chord box: strings from the low E (left) to the high e, frets downwards; the root as a square
-  function chordBox(s) {
-    const left = Guitar.settings().left;
-    const fretted = s.frets.filter(f => f > 0);
-    const top = fretted.length ? Math.max(...fretted) : 0;
-    const base = top <= 4 ? 1 : Math.min(...fretted);
-    const rows = Math.max(4, top - base + 1);
-    const SW = 24, FH = 27, X0 = 34, Y0 = 30, W = X0 + SW * 5 + 22, H = Y0 + rows * FH + 30;
-    const sx = i => X0 + (left ? 5 - i : i) * SW; // i: 0 = low E
-    const fy = f => Y0 + (f - base + 0.5) * FH;
-    const out = [];
-    for (let r = 0; r <= rows; r++) out.push(`<line class="${r === 0 && base === 1 ? 'nut' : 'fret'}" x1="${X0}" y1="${Y0 + r * FH}" x2="${X0 + SW * 5}" y2="${Y0 + r * FH}"/>`);
-    for (let i = 0; i < 6; i++) out.push(`<line class="string" x1="${sx(i)}" y1="${Y0}" x2="${sx(i)}" y2="${Y0 + rows * FH}"/>`);
-    if (base > 1) out.push(`<text class="dbase" x="${left ? X0 + SW * 5 + 8 : X0 - 9}" y="${fy(base) + 4}" text-anchor="${left ? 'start' : 'end'}">${base}</text>`);
-    const inBarre = new Set();
-    for (const b of s.barres) {
-      const a = 6 - b.from, z = 6 - b.to; // indices
-      const xa = Math.min(sx(a), sx(z)), xb = Math.max(sx(a), sx(z));
-      for (let i = a; i <= z; i++) if (s.frets[i] === b.fret) inBarre.add(i);
-      out.push(`<rect class="dot" x="${xa - 9}" y="${fy(b.fret) - 9}" width="${xb - xa + 18}" height="18" rx="9"/><text class="dfinger" x="${(xa + xb) / 2}" y="${fy(b.fret) + 4}" text-anchor="middle">${b.finger}</text>`);
-    }
-    s.frets.forEach((f, i) => {
-      const n = s.notes[i];
-      if (f < 0) out.push(`<text class="dmute" x="${sx(i)}" y="${Y0 - 8}" text-anchor="middle">×</text>`);
-      else if (f === 0) out.push(`<circle class="dopen${n.tone && n.tone.degree === '1' ? ' root' : ''}" cx="${sx(i)}" cy="${Y0 - 13}" r="5"/>`);
-      else if (!inBarre.has(i)) {
-        const root = n.tone && n.tone.degree === '1';
-        out.push(root ? `<rect class="dot root" x="${sx(i) - 9}" y="${fy(f) - 9}" width="18" height="18" rx="3"/>` : `<circle class="dot" cx="${sx(i)}" cy="${fy(f)}" r="9.5"/>`);
-        if (s.fingers[i]) out.push(`<text class="dfinger${root ? ' root' : ''}" x="${sx(i)}" y="${fy(f) + 4}" text-anchor="middle">${s.fingers[i]}</text>`);
-      }
-      if (n) out.push(`<text class="dnote${i === s.frets.findIndex(x => x >= 0) ? ' bass' : ''}" x="${sx(i)}" y="${H - 8}" text-anchor="middle">${nn(n.note)}</text>`);
-    });
-    return `<svg class="diagram cb-box" viewBox="0 0 ${W} ${H}" role="img">${out.join('')}</svg>`;
-  }
+  // (drawn by chordbook.js, shared with the famous progressions page)
+  const keyboard = v => CB.keyboardSvg(v, { label: t('Keyboard') });
+  const chordBox = s => CB.boxSvg(s, { left: Guitar.settings().left, name: nn });
 
   // notation (with fingers for the piano; with tab for the guitar)
   const tok = (notes, fingers) => notes.map(x => T.name(x.note, { ascii: true, octave: true }) + (fingers && x.finger ? '@' + x.finger : '')).join('+') + ':1';

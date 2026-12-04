@@ -83,7 +83,9 @@
     }
   }
 
-  const drillUrl = d => '/' + d.path;
+  // pages for both instruments open on the one chosen here
+  const drillUrl = d => '/' + d.path + (d.hash ? '#' + instrument : '');
+  const sectionOf = d => (typeof d.section === 'string' ? d.section : d.section[instrument]);
   function stat(d) {
     if (d.noStats) return null;
     const s = UI.summary(d.id);
@@ -113,7 +115,7 @@
     const el = $('#sections');
     el.innerHTML = '';
     for (const [sid, title] of SECTIONS) {
-      const ds = list.filter(d => d.section === sid);
+      const ds = list.filter(d => sectionOf(d) === sid);
       if (!ds.length) continue;
       el.append(h('section', { class: 'dsection' }, h('h2', {}, t(title)), h('div', { class: 'dgrid' }, ds.map(d =>
         h('a', { class: 'dcard', href: drillUrl(d) },

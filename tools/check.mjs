@@ -14,7 +14,7 @@ const SITE = path.join(ROOT, 'site');
 const ctx = { self: {} };
 vm.createContext(ctx);
 ctx.TextDecoder = TextDecoder; ctx.TextEncoder = TextEncoder;
-for (const f of ['theory', 'glyphs', 'staff', 'score', 'pieces', 'drills', 'importer', 'guitar', 'chordbook']) vm.runInContext(fs.readFileSync(path.join(SITE, 'shared', f + '.js'), 'utf8'), ctx, { filename: f + '.js' });
+for (const f of ['theory', 'glyphs', 'staff', 'score', 'pieces', 'drills', 'importer', 'guitar', 'chordbook', 'progressions']) vm.runInContext(fs.readFileSync(path.join(SITE, 'shared', f + '.js'), 'utf8'), ctx, { filename: f + '.js' });
 const T = ctx.self.Theory, Staff = ctx.self.Staff;
 
 let failed = 0, passed = 0;
@@ -51,6 +51,12 @@ eq(T.keyAlter(2, 4), 0, 'D major leaves G');
 eq(T.keyName({ fifths: -3, minor: false }, { lang: 'de' }), 'Es-Dur', 'German key name Es-Dur');
 eq(T.keyName({ fifths: -3, minor: true }, { lang: 'de' }), 'c-Moll', 'German key name c-Moll');
 eq(T.keyName({ fifths: 6, minor: true }), 'D♯ minor', 'English key name');
+
+// ---------- the circle of fifths ----------
+eq([0, 1, 6, 7, 11].map(p => T.circleKey(p).fifths), [0, 1, 6, -5, -1], 'the circle: C at the top, F♯ at the bottom, D♭ to F with flats');
+eq([-7, -5, -1, 0, 7].map(T.circlePos), [5, 7, 11, 0, 7], 'the circle: C♭ shares B\'s place, C♯ shares D♭\'s');
+eq([5, 6, -5, 4, 0].map(f => (T.enharmonicKey({ fifths: f, minor: false }) || {}).fifths ?? null), [-7, -6, 7, null, null], 'the circle: B = C♭, F♯ = G♭, D♭ = C♯, E and C have no other name');
+eq([T.nearKey({ fifths: 8, minor: false }).fifths, T.nearKey({ fifths: -9, minor: true }).fifths, T.nearKey({ fifths: 3, minor: false }).fifths], [-4, 3, 3], 'the circle: G♯ major is written A♭, G♭ minor F♯ minor');
 
 // ---------- scales ----------
 eq(names(T.scale(P('F#4'))), 'F# G# A# B C# D# E# F#', 'F# major');
@@ -315,6 +321,80 @@ for (const p of ctx.self.PIECES) {
   eq([I([60, 64, 67]), I([64, 67, 72]), I([57, 60, 64, 67]), I([60, 64, 67, 69]), I([61, 65, 68])], ['C', 'C/E', 'Am7', 'C6', 'Db'], 'chords played on a keyboard');
 }
 
+// ---------- famous progressions: every one in every key, voiced for the piano and shaped for the guitar ----------
+{
+  const PR = ctx.self.Progressions, CB = ctx.self.ChordBook;
+  const asc = c => CB.symbol(c, n => T.name(n, { ascii: true })).replace(/♭/g, 'b');
+  const inKey = (id, key) => PR.chords(PR.byId(id), PR.parseKey(key)).map(x => asc(x.chord)).join(' ');
+  eq(inKey('axis', 'C'), 'C G Am F', 'I–V–vi–IV in C');
+  eq(inKey('blues', 'A'), 'A7 A7 A7 A7 D7 D7 A7 A7 E7 D7 A7 E7', 'the 12-bar blues in A');
+  eq(inKey('andalusian', 'Am'), 'Am G F E', 'the Andalusian cadence in A minor');
+  eq(inKey('creep', 'G'), 'G B C Cm', 'I–III–IV–iv in G');
+  eq(inKey('flat-seven', 'D'), 'D C G D', 'I–♭VII–IV–I in D');
+  eq(inKey('canon', 'D'), 'D A Bm F#m G D G A', 'Pachelbel\'s Canon in D');
+  eq(inKey('circle', 'Am'), 'Am7 Dm7 G7 Cmaj7 Fmaj7 Bm7b5 E7 Am7', 'round the circle in A minor');
+  eq(inKey('ii-V-i', 'Cm'), 'Dm7b5 G7 Cm7 Cm7', 'minor ii–V–i in C minor');
+  eq(inKey('creep', 'Db'), 'Db F Gb F#m', 'a borrowed iv is respelled rather than written with a double flat (G♭m → F♯m)');
+  eq(inKey('flat-seven', 'Db'), 'Db B Gb Db', '♭VII in D♭ is written B, not C♭');
+  eq(inKey('minor-cadence', 'G#m'), 'G#m C#m D# G#m', 'the V of G♯ minor keeps its spelling (D♯ F𝄪 A♯)');
+  eq(PR.parse('bVII7'), { acc: -1, degree: 6, type: '7', text: 'bVII7' }, 'reads ♭VII7');
+  eq(['ii7', 'iiø7', 'Imaj7', 'iv', 'III', 'vii°'].map(n => PR.parse(n).type), ['m7', 'm7b5', 'maj7', 'm', 'maj', 'dim'], 'numeral qualities');
+  for (const minor of [false, true]) eq(PR.keys(minor).map(PR.keyText).join(' '), minor ? 'Cm C#m Dm Ebm Em Fm F#m Gm G#m Am Bbm Bm' : 'C Db D Eb E F F# G Ab A Bb B', `the twelve ${minor ? 'minor' : 'major'} keys offered`);
+  const ids = new Set();
+  let problems = 0;
+  const bad = what => { problems++; failed++; if (problems <= 30) console.error('✗ progressions: ' + what); };
+  for (const p of PR.LIST) {
+    if (ids.has(p.id)) bad(`${p.id} twice`);
+    ids.add(p.id);
+    if (!PR.GROUPS.some(([g]) => g === p.group)) bad(`${p.id}: no group ${p.group}`);
+    for (const bar of PR.bars(p)) if (![1, 2].includes(bar.length)) bad(`${p.id}: a bar with ${bar.length} chords`);
+    // every key with up to seven sharps or flats in the progression's mode
+    for (let f = -7; f <= 7; f++) {
+      const key = { fifths: f, minor: p.minor };
+      const what = `${p.id} in ${T.keyName(key)}`;
+      let list;
+      try { list = PR.voice(PR.chords(p, key)); } catch (e) { bad(`${what}: ${e.message}`); continue; }
+      if (list.reduce((a, x) => a + x.beats, 0) !== PR.length(p)) bad(`${what}: the chords don't fill the bars`);
+      for (const x of list) {
+        const c = x.chord, name = `${what}, ${x.numeral} = ${asc(c)}`;
+        const r = c.root;
+        if (Math.abs(r.alter) > 1 || (r.alter === -1 && (r.step === 0 || r.step === 3)) || (r.alter === 1 && (r.step === 2 || r.step === 6))) bad(`${name}: a root no one writes`);
+        const rh = x.rh.map(n => n.midi), lh = x.lh.map(n => n.midi);
+        if (rh.some((m, i) => i && m <= rh[i - 1])) bad(`${name}: right hand not rising`);
+        if (rh[0] < 58 || rh[rh.length - 1] > 79) bad(`${name}: right hand out of range ${rh.join(',')}`);
+        if (lh[0] < 40 || lh[0] > 51 || T.mod(lh[0], 12) !== c.pcs[0]) bad(`${name}: left hand ${lh.join(',')}`);
+        if (rh[0] <= lh[0] + 2) bad(`${name}: the hands collide`);
+        const pcs = new Set(rh.map(m => T.mod(m, 12)));
+        if ([...pcs].some(q => !c.pcs.includes(q)) || CB.needed(c).some(q => !pcs.has(q))) bad(`${name}: the right hand plays ${rh.join(',')}`);
+        for (const n of [...x.rh, ...x.lh]) if (T.midi(n.note) !== n.midi) bad(`${name}: ${T.name(n.note, { octave: true })} is not MIDI ${n.midi}`);
+        passed++;
+      }
+      // the notation the page draws
+      try {
+        const v = { rh: [], lh: [] };
+        let b = 0;
+        for (const x of list) {
+          if (x.bar !== b) { v.rh.push('|'); v.lh.push('|'); b = x.bar; }
+          const d = { 4: '1', 2: '2' }[x.beats];
+          v.rh.push(x.rh.map(n => T.name(n.note, { ascii: true, octave: true })).join('+') + ':' + d + '=' + CB.symbol(x.chord));
+          v.lh.push(T.name(x.lh[0].note, { ascii: true, octave: true }) + ':' + d);
+        }
+        const L = Score.layout({ key: f, time: [4, 4], rh: v.rh.join(' '), lh: v.lh.join(' ') }, { width: 80 });
+        if (L.svg.includes('NaN') || L.svg.includes('undefined')) throw new Error('bad SVG');
+        if (list.some(x => !L.events.some(e => !e.rest && Math.abs(e.t - x.at) < 1e-6))) throw new Error('a chord without its notes');
+        rendered++;
+      } catch (e) { bad(`${what} in notation: ${e.message}`); }
+    }
+    // the guitar, in the twelve keys the page offers: a usual shape for every chord
+    for (const key of PR.keys(p.minor)) for (const x of PR.chords(p, key)) {
+      if (!CB.guitar(x.chord).some(sh => sh.cat === 'usual' && sh.id !== 'slash')) bad(`${p.id} in ${PR.keyText(key)}: no guitar shape for ${asc(x.chord)}`);
+      else passed++;
+    }
+    for (const key of PR.keys(p.minor)) eq(PR.parseKey(PR.keyText(key)), key, `key ${PR.keyText(key)} reads back`);
+  }
+  if (problems > 30) console.error(`  … and ${problems - 30} more`);
+}
+
 // ---------- German: every text the pages show has a translation ----------
 {
   const de = { self: {} };
@@ -340,6 +420,8 @@ for (const p of ctx.self.PIECES) {
   for (const p of [...Gt.STRUMS, ...Gt.PICKS]) keys.set(p.name, 'guitar.js patterns');
   for (const ty of ctx.self.ChordBook.TYPES) keys.set(ty.name, 'chordbook.js types');
   for (const [, n] of ctx.self.ChordBook.GROUPS) keys.set(n, 'chordbook.js groups');
+  for (const p of ctx.self.Progressions.LIST) { keys.set(p.name, 'progressions.js names'); keys.set(p.about, 'progressions.js about'); }
+  for (const [, n] of ctx.self.Progressions.GROUPS) keys.set(n, 'progressions.js groups');
   for (const n of ['C major', 'G major', 'A minor pentatonic', 'E minor pentatonic']) keys.set(n, 'guitar-tab scales');
   const ph = s => [...s.matchAll(/\{(\w+)\}/g)].map(m => m[1]).sort().join(',');
   let missing = 0;
