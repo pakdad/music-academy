@@ -13,7 +13,7 @@
   const T = self.Theory, CB = self.ChordBook;
   const mod = T.mod;
 
-  const GROUPS = [['pop', 'Pop'], ['rock', 'Rock'], ['blues', 'Blues'], ['jazz', 'Jazz'], ['classical', 'Classical and flamenco']];
+  const GROUPS = [['pop', 'Pop'], ['rock', 'Rock'], ['electronic', 'House and electronic'], ['blues', 'Blues'], ['jazz', 'Jazz'], ['classical', 'Classical and flamenco']];
 
   // bars are separated by |; two chords in a bar share it. Songs are examples (the progression, not the key).
   const LIST = [
@@ -42,6 +42,25 @@
     { id: 'watchtower', group: 'rock', minor: true, bars: 'i | VII | VI | VII', name: 'Down and back up',
       about: 'A minor key stepping down to VI and back up through VII. It never needs the dominant.',
       songs: ['All Along the Watchtower (Bob Dylan, Jimi Hendrix)'] },
+
+    { id: 'minor-four', group: 'electronic', minor: true, bars: 'i | VI | III | VII', name: 'The four chords, in minor',
+      about: 'The four chords of pop again (vi–IV–I–V), but heard from the minor key: i–VI–III–VII. Driving rather than sad, and one of the most used loops in EDM, trance and big-room house.',
+      songs: ['Wake Me Up (Avicii)'] },
+    { id: 'trance', group: 'electronic', minor: true, bars: 'VI | i | VII | VII', name: 'The trance loop',
+      about: 'Three chords of the minor key going round: VI, home, then VII held for two bars, so the loop never quite settles. Under a long pad and a running arpeggio, the sound of melodic trance.',
+      songs: ['Ecstasy (ATB)'] },
+    { id: 'deep-house', group: 'electronic', minor: true, bars: 'i7 | iv7 | i7 | iv7', name: 'The deep house vamp',
+      about: 'Two minor seventh chords a fourth apart, back and forth for the whole track, with no dominant pulling home. The sound of Chicago and deep house; add the ninth (m9) for an even softer colour.',
+      songs: ['The Way It Goes (Kerri Chandler)'] },
+    { id: 'dorian', group: 'electronic', minor: true, bars: 'i7 | IV9 | i7 | IV9', name: 'The Dorian vamp',
+      about: 'A minor chord, then a major chord on the fourth: the raised sixth of the Dorian mode gives minor a bright, funky lift. A staple of house, funk and Latin music.',
+      songs: ['Oye Como Va (Tito Puente, Santana)'] },
+    { id: 'parallel', group: 'electronic', minor: true, parallel: 3, bars: 'i7 | v7 | iv7 | iv7', name: 'Parallel sevenths (chord memory)',
+      about: 'One minor seventh shape, moved up and down without changing: 1980s synths could store a chord and play it from any key ("chord memory"), and Detroit techno and house built their stabs that way. The right hand here keeps the same shape too.',
+      songs: ['Come Home, Kerri\'s Mmmh Mix (Kerri Chandler)'] },
+    { id: 'synth-pop', group: 'electronic', minor: true, bars: 'i | VI V | i | VI V', name: 'The synth-pop minor loop',
+      about: 'Home, then down to VI and the major V that leads straight back: the dark, hypnotic loop of 1980s synth-pop, and a short cousin of the Andalusian cadence.',
+      songs: ['Sweet Dreams (Are Made of This) (Eurythmics)'] },
 
     { id: 'blues', group: 'blues', bars: 'I7 | I7 | I7 | I7 | IV7 | IV7 | I7 | I7 | V7 | IV7 | I7 | V7', name: 'The 12-bar blues',
       about: 'Four bars on I, two on IV, two on I, then V, IV, I, and V to start again. Every chord is a dominant seventh.',
@@ -152,8 +171,9 @@
   const length = p => bars(p).length * 4;
 
   // the piano: the root alone in the left hand (E2 to E♭3), the chord close together in the right hand, each chord as
-  // near to the one before as it can be (the fifth left out of five-note chords)
-  function voice(list, { lo = 58, hi = 79 } = {}) {
+  // near to the one before as it can be (the fifth left out of five-note chords). With parallel (a progression's
+  // `parallel`: which chord tone is lowest, 3 = the seventh) every chord keeps that one shape, as chord memory did.
+  function voice(list, { lo = 58, hi = 79, parallel = null } = {}) {
     let prev = null;
     const centre = (lo + hi) / 2;
     return list.map(x => {
@@ -161,7 +181,7 @@
       const tones = c.tones.length >= 5 ? c.tones.filter(t => t.degree !== '5') : c.tones;
       const bass = 40 + mod(c.pcs[0] - 40, 12);
       const options = [];
-      for (const bottom of tones) {
+      for (const bottom of parallel == null ? tones : [tones[parallel % tones.length]]) {
         const order = [bottom, ...tones.filter(t => t !== bottom).sort((a, b) => mod(a.pc - bottom.pc, 12) - mod(b.pc - bottom.pc, 12))];
         for (let start = lo; start <= hi; start++) {
           if (mod(start, 12) !== bottom.pc) continue;

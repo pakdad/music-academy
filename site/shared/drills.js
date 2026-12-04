@@ -20,8 +20,8 @@ self.DRILLS = [
   {
     id: 'famous-progressions', path: 'drills/famous-progressions/', instrument: 'any', audience: ['adult'], noStats: true, hash: true,
     name: 'Famous progressions', icon: 'famous-progressions', section: { piano: 'harmony', guitar: 'chords' },
-    about: 'The four chords of pop, the 12-bar blues, ii–V–I, Pachelbel\'s Canon and more, in any key: see them, hear them, and play along while every chord is checked.',
-    de: { name: "Bekannte Akkordfolgen", about: "Die vier Pop-Akkorde, der 12-taktige Blues, ii–V–I, Pachelbels Kanon und mehr, in jeder Tonart: ansehen, anhören und mitspielen, wobei jeder Akkord geprüft wird." },
+    about: 'The four chords of pop, the 12-bar blues, ii–V–I, house and trance loops, Pachelbel\'s Canon and more, in any key: see them, hear them, and play along while every chord is checked.',
+    de: { name: "Bekannte Akkordfolgen", about: "Die vier Pop-Akkorde, der 12-taktige Blues, ii–V–I, House- und Trance-Loops, Pachelbels Kanon und mehr, in jeder Tonart: ansehen, anhören und mitspielen, wobei jeder Akkord geprüft wird." },
   },
   {
     id: 'note-reading', path: 'drills/note-reading/', instrument: 'piano', audience: ['adult'],

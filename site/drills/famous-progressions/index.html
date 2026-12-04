@@ -91,7 +91,7 @@
   let cur = null;
   function compute() {
     const p = prog(), key = keyNow();
-    const list = P.voice(P.chords(p, key));
+    const list = P.voice(P.chords(p, key), { parallel: p.parallel });
     for (const x of list) { x.id = ascii(x.chord); x.shape = shapeFor(x.chord); }
     cur = { p, key, list };
   }
@@ -233,7 +233,9 @@
     if (S.instrument === 'piano') {
       const el = h('div', { class: 'card score-card fp-score' });
       view.append(h('h3', {}, Icons.el('notes', 20), t('In notation')), el,
-        h('p', { class: 'muted fp-foot' }, t('The left hand plays the root, the right hand the chord, each chord as close to the last as it goes. The keys light up on the keyboard below.')));
+        h('p', { class: 'muted fp-foot' }, cur.p.parallel != null
+          ? t('The left hand plays the root, the right hand keeps one chord shape and moves it, as chord memory did. The keys light up on the keyboard below.')
+          : t('The left hand plays the root, the right hand the chord, each chord as close to the last as it goes. The keys light up on the keyboard below.')));
       drawScore(el);
     } else {
       const seen = new Map();

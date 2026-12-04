@@ -337,6 +337,12 @@ for (const p of ctx.self.PIECES) {
   eq(inKey('creep', 'Db'), 'Db F Gb F#m', 'a borrowed iv is respelled rather than written with a double flat (G♭m → F♯m)');
   eq(inKey('flat-seven', 'Db'), 'Db B Gb Db', '♭VII in D♭ is written B, not C♭');
   eq(inKey('minor-cadence', 'G#m'), 'G#m C#m D# G#m', 'the V of G♯ minor keeps its spelling (D♯ F𝄪 A♯)');
+  eq(inKey('minor-four', 'Bm'), 'Bm G D A', 'i–VI–III–VII in B minor');
+  eq(inKey('trance', 'G#m'), 'E G#m F# F#', 'the trance loop in G♯ minor');
+  eq(inKey('dorian', 'Am'), 'Am7 D9 Am7 D9', 'the Dorian vamp in A minor');
+  eq(inKey('parallel', 'G#m'), 'G#m7 D#m7 C#m7 C#m7', 'parallel minor sevenths in G♯ minor');
+  eq(inKey('synth-pop', 'Cm'), 'Cm Ab G Cm Ab G', 'the synth-pop loop in C minor');
+  eq(PR.voice(PR.chords(PR.byId('parallel'), PR.parseKey('G#m')), { parallel: 3 }).map(x => T.mod(x.rh[0].midi - x.lh[0].midi, 12)), [10, 10, 10, 10], 'parallel sevenths keep the seventh at the bottom');
   eq(PR.parse('bVII7'), { acc: -1, degree: 6, type: '7', text: 'bVII7' }, 'reads ♭VII7');
   eq(['ii7', 'iiø7', 'Imaj7', 'iv', 'III', 'vii°'].map(n => PR.parse(n).type), ['m7', 'm7b5', 'maj7', 'm', 'maj', 'dim'], 'numeral qualities');
   for (const minor of [false, true]) eq(PR.keys(minor).map(PR.keyText).join(' '), minor ? 'Cm C#m Dm Ebm Em Fm F#m Gm G#m Am Bbm Bm' : 'C Db D Eb E F F# G Ab A Bb B', `the twelve ${minor ? 'minor' : 'major'} keys offered`);
@@ -353,7 +359,8 @@ for (const p of ctx.self.PIECES) {
       const key = { fifths: f, minor: p.minor };
       const what = `${p.id} in ${T.keyName(key)}`;
       let list;
-      try { list = PR.voice(PR.chords(p, key)); } catch (e) { bad(`${what}: ${e.message}`); continue; }
+      try { list = PR.voice(PR.chords(p, key), { parallel: p.parallel }); } catch (e) { bad(`${what}: ${e.message}`); continue; }
+      if (p.parallel != null) { const shape = x => x.rh.map(n => n.midi - x.rh[0].midi).join(','); if (list.some(x => shape(x) !== shape(list[0]))) bad(`${what}: the shape changes (${list.map(shape).join(' / ')})`); }
       if (list.reduce((a, x) => a + x.beats, 0) !== PR.length(p)) bad(`${what}: the chords don't fill the bars`);
       for (const x of list) {
         const c = x.chord, name = `${what}, ${x.numeral} = ${asc(c)}`;
