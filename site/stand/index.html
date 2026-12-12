@@ -54,22 +54,26 @@
   // ---------- the scores on this device ----------
   const DB = (() => {
     let dbp = null;
+    // version 2 adds 'meta': the folder the songs were read from, to read it again later
     const open = () => (dbp ||= new Promise((res, rej) => {
-      const r = indexedDB.open((ED.slug || 'music-academy') + '-stand', 1);
-      r.onupgradeneeded = () => r.result.createObjectStore('scores', { keyPath: 'id' });
-      r.onsuccess = () => res(r.result);
+      const r = indexedDB.open((ED.slug || 'music-academy') + '-stand', 2);
+      r.onupgradeneeded = () => {
+        for (const name of ['scores', 'meta']) if (!r.result.objectStoreNames.contains(name)) r.result.createObjectStore(name, { keyPath: 'id' });
+      };
+      r.onsuccess = () => { r.result.onversionchange = () => { r.result.close(); dbp = null; }; res(r.result); };
       r.onerror = () => rej(r.error);
     }));
-    const tx = async (mode, fn) => {
+    const tx = async (mode, fn, store = 'scores') => {
       const db = await open();
       return new Promise((res, rej) => {
-        const x = db.transaction('scores', mode), req = fn(x.objectStore('scores'));
+        const x = db.transaction(store, mode), req = fn(x.objectStore(store));
         x.oncomplete = () => res(req && req.result);
         x.onerror = () => rej(x.error);
         x.onabort = () => rej(x.error);
       });
     };
-    return { all: () => tx('readonly', s => s.getAll()), get: id => tx('readonly', s => s.get(id)), put: r => tx('readwrite', s => s.put(r)), del: id => tx('readwrite', s => s.delete(id)) };
+    return { all: () => tx('readonly', s => s.getAll()), get: id => tx('readonly', s => s.get(id)), put: r => tx('readwrite', s => s.put(r)), del: id => tx('readwrite', s => s.delete(id)),
+      meta: id => tx('readonly', s => s.get(id), 'meta'), setMeta: r => tx('readwrite', s => s.put(r), 'meta'), dropMeta: id => tx('readwrite', s => s.delete(id), 'meta') };
   })();
   const ERRORS = {
     'not-musicxml': () => t('This is not a MusicXML file. Export MusicXML from your notation program (MuseScore, Sibelius, Finale, Dorico, Guitar Pro).'),
@@ -92,36 +96,56 @@
       parts: info.parts.map((p, i) => ({ show: true, sound: p.kind === 'drums' ? 'off' : p.kind, vol: 1, mine: mineAt(i), staves: 'all' })),
     };
   }
-  async function addScore(doc, filename) {
+  // src: where in a folder the file was found ({ path, mod, size }), so reading the folder again
+  // brings it up to date instead of adding it twice. `read` is when the content last came from the file,
+  // `edited` when it was last changed here
+  const fromFile = (src, now) => (src ? { path: src.path, mod: src.mod, size: src.size, read: now } : { read: now });
+  async function addScore(doc, filename, src) {
     const info = MusicXML.info(doc, filename);
     const now = Date.now();
     const rec = { id: now.toString(36) + Math.random().toString(36).slice(2, 6), title: info.title || t('Untitled'), composer: info.composer, parts: info.parts.map(p => p.name),
-      bars: info.bars, xml: MusicXML.serialize(doc), settings: defaults(info), file: filename, created: now, opened: now, updated: now };
+      bars: info.bars, xml: MusicXML.serialize(doc), settings: defaults(info), file: filename, created: now, opened: now, updated: now, ...fromFile(src, now) };
     await DB.put(rec);
     return rec;
   }
+  // the same score, changed in its folder: new notes, the practice settings stay (per part, as on opening)
+  async function updateScore(old, doc, src) {
+    const now = Date.now(), xml = MusicXML.serialize(doc);
+    if (old.xml === xml) { Object.assign(old, fromFile(src, now)); await DB.put(old); return 'same'; }
+    const info = MusicXML.info(doc, old.file);
+    Object.assign(old, { title: info.title || old.title, composer: info.composer, parts: info.parts.map(p => p.name), bars: info.bars, xml, updated: now }, fromFile(src, now));
+    await DB.put(old);
+    return 'updated';
+  }
   // a song (ChordPro, or chords over lyrics): one record per song in the file. Opening the same file again
   // brings the songs up to date and keeps their key, capo and speed
-  async function addSongs(buf, filename, known = []) {
+  // src (from a folder): also { mine: the records this file made before, strict: refuse plain text }
+  const notSong = () => { const e = new Error('not-song'); e.user = true; return e; };
+  async function addSongs(buf, filename, known = [], src = null) {
     const text = ChordPro.decode(buf);
-    if (/[\u0000-\u0008\u000e-\u001a]/.test(text.slice(0, 4000))) { const e = new Error('not-song'); e.user = true; throw e; }
+    if (/[\u0000-\u0008\u000e-\u001a]/.test(text.slice(0, 4000))) throw notSong();
     const kind = ChordPro.kind(text);
+    if (src && src.strict && kind === 'text') throw notSong();
     const songs = ChordPro.split(kind === 'chords-over-lyrics' ? ChordPro.fromChordsOverLyrics(text) : text);
     const base = filename.replace(/\.[^.]+$/, '').replace(/_/g, ' ').trim() || t('Untitled');
-    const out = { last: null, added: 0, updated: 0 };
+    const pool = src ? src.mine : known.filter(r => r.kind === 'song' && r.file === filename);
+    const out = { last: null, added: 0, updated: 0, same: 0 };
     for (let i = 0; i < songs.length; i++) {
       let body = songs[i];
       let sg = ChordPro.parse(body);
       if (!sg.meta.title) { body = ChordPro.setMeta(body, 'title', songs.length > 1 ? `${base} ${i + 1}` : base); sg = ChordPro.parse(body); }
       const now = Date.now();
       const fields = { title: sg.meta.title, composer: sg.meta.artist || sg.meta.composer || '', text: body, capo: parseInt(sg.meta.capo, 10) || 0 };
-      const old = filename && known.find(r => r.kind === 'song' && r.file === filename && (r.part || 0) === i);
+      const old = pool.find(r => r.kind === 'song' && (r.part || 0) === i);
       if (old) {
-        if (old.text !== body) { Object.assign(old, fields, { updated: now }); await DB.put(old); }
-        out.updated++; out.last = old;
+        const changed = old.text !== body;
+        Object.assign(old, changed ? { ...fields, updated: now } : {}, { file: filename }, fromFile(src, now));
+        await DB.put(old);
+        out[changed ? 'updated' : 'same']++; out.last = old;
         continue;
       }
-      const rec = { id: now.toString(36) + Math.random().toString(36).slice(2, 6), kind: 'song', ...fields, parts: [], bars: 0, file: filename, part: i, settings: null, created: now, opened: now, updated: now };
+      const rec = { id: now.toString(36) + Math.random().toString(36).slice(2, 6), kind: 'song', ...fields, parts: [], bars: 0, file: filename, part: i, settings: null,
+        created: now, opened: now, updated: now, ...fromFile(src, now) };
       await DB.put(rec);
       known.push(rec);
       out.added++; out.last = rec;
@@ -139,13 +163,157 @@
       try {
         const buf = await file.arrayBuffer();
         if (isScoreFile(file.name, buf)) { const { doc } = await MusicXML.read({ name: file.name, buffer: buf }); last = await addScore(doc, file.name); added++; }
-        else { const r = await addSongs(buf, file.name, known); last = r.last || last; added += r.added; updated += r.updated; }
+        else { const r = await addSongs(buf, file.name, known); last = r.last || last; added += r.added; updated += r.updated + r.same; }
       } catch (e) { alert(`${file.name}: ${errText(e)}`); }
     }
     if (!last) return;
     if (added + updated === 1) location.hash = '#' + last.id;
     else library([added ? t('{n} added', { n: added }) : null, updated ? t('{n} already here, brought up to date', { n: updated }) : null].filter(Boolean).join(' · '));
   }
+  // ---------- a whole folder at once (e.g. Nextcloud's offline copy on a tablet) ----------
+  // Every song and score in it and its subfolders comes in; reading it again later brings in what is new
+  // and changed and leaves unchanged files alone. Where the browser allows it (Chrome, Edge) the folder is
+  // remembered, so "Update from the folder" needs no picking; elsewhere the folder is picked again.
+  const SONG_EXT = /\.(cho|chopro|chordpro|crd|pro|chord)$/i, SCORE_EXT = /\.(musicxml|mxl)$/i, MAYBE_EXT = /\.(xml|txt)$/i;
+  const wanted = name => !/^(\.|__MACOSX$)/.test(name) && (SONG_EXT.test(name) || SCORE_EXT.test(name) || MAYBE_EXT.test(name));
+  async function walkHandle(dir, prefix = '', out = []) {
+    for await (const [name, hd] of dir.entries()) {
+      if (/^(\.|__MACOSX$)/.test(name)) continue;
+      if (hd.kind === 'directory') await walkHandle(hd, prefix + name + '/', out);
+      else if (wanted(name)) out.push({ path: prefix + name, file: () => hd.getFile() });
+    }
+    return out;
+  }
+  // a folder dropped where the browser gives no handle (Firefox, Safari)
+  async function walkEntry(entry, prefix = '', out = []) {
+    if (/^(\.|__MACOSX$)/.test(entry.name)) return out;
+    if (entry.isFile) {
+      if (wanted(entry.name)) out.push({ path: prefix + entry.name, file: () => new Promise((res, rej) => entry.file(res, rej)) });
+      return out;
+    }
+    return walkDir(entry, prefix + entry.name + '/', out);
+  }
+  async function walkDir(dir, prefix = '', out = []) {
+    const reader = dir.createReader();
+    for (let batch; (batch = await new Promise((res, rej) => reader.readEntries(res, rej))).length;)
+      for (const e of batch) await walkEntry(e, prefix, out);
+    return out;
+  }
+  // files picked with <input webkitdirectory>: their path starts with the folder's own name
+  const fromInput = files => files.filter(f => wanted(f.name) && !(f.webkitRelativePath || '').split('/').some(p => /^(\.|__MACOSX$)/.test(p)))
+    .map(f => ({ path: (f.webkitRelativePath || f.name).replace(/^[^/]*\//, ''), file: async () => f }));
+
+  // the same file, read from a parent or a subfolder of the one read before, is still the same file
+  const samePath = (a, b) => a === b || a.endsWith('/' + b) || b.endsWith('/' + a);
+  async function importEntries(entries, progress) {
+    const known = await DB.all().catch(() => []);
+    const st = { total: entries.length, added: 0, updated: 0, same: 0, kept: 0, skipped: [] };
+    const key = r => r.path || r.file;
+    const exact = new Set(entries.map(e => e.path));
+    const claimed = new Set();
+    for (let i = 0; i < entries.length; i++) {
+      const en = entries[i], base = en.path.split('/').pop();
+      progress(i, entries.length);
+      // what this file made before: the same path, else (once) the same file seen from another folder level,
+      // else a file of that name opened on its own
+      let mine = known.filter(r => r.path === en.path);
+      if (!mine.length) {
+        const prev = known.find(r => !claimed.has(key(r)) && (r.path ? !exact.has(r.path) && samePath(r.path, en.path) : r.file === base));
+        if (prev) mine = known.filter(r => key(r) === key(prev));
+      }
+      if (mine.length) claimed.add(key(mine[0]));
+      try {
+        const file = await en.file();
+        const src = { path: en.path, mod: file.lastModified, size: file.size, mine };
+        const seenAt = { path: en.path, mod: file.lastModified, size: file.size };
+        if (mine.length && mine.every(r => r.mod === file.lastModified && r.size === file.size)) {
+          for (const r of mine) if (r.path !== en.path) { Object.assign(r, seenAt); await DB.put(r); }
+          st.same++;
+          continue;
+        }
+        // changed here since it last came from the file: what was done here stays (and stays edited, so a
+        // later change in the folder doesn't overwrite it either)
+        if (mine.some(r => r.edited > (r.read || r.created))) {
+          for (const r of mine) { Object.assign(r, seenAt); await DB.put(r); }
+          st.kept++;
+          continue;
+        }
+        const buf = await file.arrayBuffer();
+        if (SONG_EXT.test(base) || (/\.txt$/i.test(base) && !isScoreFile(base, buf))) {
+          const r = await addSongs(buf, base, known, { ...src, strict: !SONG_EXT.test(base) });
+          if (r.added) st.added++; else if (r.updated) st.updated++; else st.same++;
+        } else {
+          const { doc } = await MusicXML.read({ name: base, buffer: buf });
+          const old = mine.find(r => r.kind !== 'song');
+          if (old) st[await updateScore(old, doc, src)]++;
+          else { await addScore(doc, base, src); st.added++; }
+        }
+      } catch (e) { st.skipped.push({ path: en.path, why: errText(e) }); }
+    }
+    progress(entries.length, entries.length);
+    return st;
+  }
+  let reading = false;
+  // name: the folder's name; handle: the browser's way back to it, if it gives one
+  async function readFolder(name, list, handle) {
+    if (reading) return;
+    reading = true;
+    const note = busy(t('Looking through the folder…'));
+    try {
+      const entries = await list();
+      if (!entries.length) return library({ bad: name ? t('No songs or scores found in {name}.', { name }) : t('No songs or scores found.') });
+      if (entries.length > 1500 && !confirm(t('{n} files here could be songs or scores. Read them all?', { n: entries.length }))) return library();
+      const st = await importEntries(entries, (n, total) => { note.textContent = t('Reading {n} of {total}…', { n: Math.min(n + 1, total), total }); });
+      // a browser that can't keep the handle still keeps the name, and picks the folder again on Update
+      const f = { id: 'folder', name, handle: handle || null, at: Date.now(), count: entries.length - st.skipped.length };
+      if (name) await DB.setMeta(f).catch(() => DB.setMeta({ ...f, handle: null })).catch(() => {});
+      const parts = [st.added ? t('{n} added', { n: st.added }) : null, st.updated ? t('{n} brought up to date', { n: st.updated }) : null,
+        st.same ? t('{n} unchanged', { n: st.same }) : null, st.kept ? t('{n} changed in the folder but edited here: your version stays', { n: st.kept }) : null];
+      library({ text: (name ? name + ': ' : '') + (parts.filter(Boolean).join(' · ') || t('nothing new')), skipped: st.skipped });
+    } catch (e) {
+      library({ bad: (e.name === 'NotFoundError' ? t('{name} is not there any more. Open the folder again.', { name }) : t('The folder could not be read:') + ' ' + (e.message || e)) });
+    } finally { reading = false; }
+  }
+  function pickFolderInput() {
+    const inp = h('input', { type: 'file', webkitdirectory: true, multiple: true, style: 'display:none',
+      onchange: () => {
+        const files = [...inp.files];
+        inp.remove();
+        if (!files.length) return;
+        const name = (files[0].webkitRelativePath || '').split('/')[0] || t('Folder');
+        readFolder(name, async () => fromInput(files), null);
+      } });
+    document.body.append(inp);
+    inp.click();
+  }
+  async function pickFolder() {
+    if (!self.showDirectoryPicker) return pickFolderInput();
+    let dir;
+    try { dir = await showDirectoryPicker({ id: 'stand', mode: 'read' }); }
+    catch (e) {
+      if (e.name === 'AbortError') return;
+      // the picker can't open here (some phones): the other way needs a fresh tap
+      return library({ bad: t('The folder could not be opened this way.'), retry: true });
+    }
+    readFolder(dir.name, () => walkHandle(dir), dir);
+  }
+  async function updateFolder() {
+    const f = await DB.meta('folder').catch(() => null);
+    if (!f || !f.handle) return pickFolder();
+    try {
+      if (f.handle.queryPermission && (await f.handle.queryPermission({ mode: 'read' })) !== 'granted' && (await f.handle.requestPermission({ mode: 'read' })) !== 'granted')
+        return library({ bad: t('The browser did not allow reading {name}. Open the folder again.', { name: f.name }) });
+    } catch (e) { return pickFolder(); }
+    readFolder(f.name, () => walkHandle(f.handle), f.handle);
+  }
+  // a status line while a folder is read
+  function busy(text) {
+    let p = stage.querySelector('.st-busy');
+    if (!p) { p = h('p', { class: 'feedback show info st-note st-busy', role: 'status' }); stage.querySelector('.st-drop') ? stage.querySelector('.st-drop').after(p) : stage.prepend(p); }
+    p.textContent = text;
+    return p;
+  }
+
   // phones and tablets grey out files whose type they don't know (.cho), so there every file can be picked
   const ACCEPT = '.musicxml,.xml,.mxl,.cho,.chopro,.chordpro,.crd,.pro,.chord,.txt,application/vnd.recordare.musicxml+xml,application/vnd.recordare.musicxml,text/plain';
   const picker = () => {
@@ -162,8 +330,10 @@
   const fileName = s => (s || 'score').replace(/[\\/:*?"<>|]+/g, '').trim().replace(/\s+/g, '_') || 'score';
 
   // ---------- the library ----------
+  // note: a line about what just happened, either text or { text | bad, skipped: [{ path, why }], retry }
   async function library(note) {
     leaveScore();
+    if (typeof note === 'string') note = { text: note };
     document.title = `${t('Music stand')} · ${ED.name || 'Music Academy'}`;
     stage.className = 'stage wide st';
     document.body.classList.remove('st-open', 'st-editing');
@@ -174,15 +344,47 @@
         h('h2', {}, t('Your scores')),
         h('p', { class: 'muted' }, t('Open MusicXML from MuseScore, Sibelius, Finale, Dorico or Guitar Pro (.musicxml, .xml or .mxl). Hide or mute any part, play your own part along with the others, and the score scrolls with you. Scores stay on this device.')),
         h('p', { class: 'muted' }, t('Songs with chords open too: ChordPro (.cho, .chopro, .pro) or text with the chords over the lyrics. Read them in any key, with the chord diagrams, while the song scrolls by itself. On a tablet or phone the file picker also reaches Nextcloud and other cloud apps.')),
+        h('p', { class: 'muted' }, t('Open a folder to bring in every song and score in it and its subfolders at once, for example a Nextcloud folder kept offline on a tablet. Later, Update from the folder reads it again: new and changed files come in, unchanged ones are left alone.')),
         h('div', { class: 'row left' },
-          h('button', { class: 'btn primary', onclick: picker }, UI.ilabel('folder', t('Open a file'))),
+          h('button', { class: 'btn primary', onclick: picker }, UI.ilabel('upload', t('Open a file'))),
+          h('button', { class: 'btn', onclick: pickFolder }, UI.ilabel('folder', t('Open a folder'))),
           self.StandEdit && StandEdit.ready ? h('button', { class: 'btn', onclick: () => newScoreDialog() }, UI.ilabel('plus', t('New score'))) : null,
           h('span', { class: 'muted st-drop-hint' }, t('or drop files here')))));
     for (const ev of ['dragenter', 'dragover']) drop.addEventListener(ev, e => { e.preventDefault(); drop.classList.add('over'); });
     for (const ev of ['dragleave', 'drop']) drop.addEventListener(ev, () => drop.classList.remove('over'));
-    drop.addEventListener('drop', e => { e.preventDefault(); openFiles([...e.dataTransfer.files]); });
+    drop.addEventListener('drop', e => {
+      e.preventDefault();
+      // a folder dropped: read it like an opened folder. The handles must be asked for right away, in the event
+      const items = [...(e.dataTransfer.items || [])].filter(i => i.kind === 'file');
+      const entries = items.map(i => (i.webkitGetAsEntry ? i.webkitGetAsEntry() : null));
+      if (!entries.some(en => en && en.isDirectory)) return openFiles([...e.dataTransfer.files]);
+      const handle = entries.length === 1 && items[0].getAsFileSystemHandle ? items[0].getAsFileSystemHandle().catch(() => null) : null;
+      (async () => {
+        const hd = handle && await handle;
+        if (hd && hd.kind === 'directory') return readFolder(hd.name, () => walkHandle(hd), hd);
+        if (entries.length === 1) return readFolder(entries[0].name, () => walkDir(entries[0]), null);
+        // several things dropped at once: read them all, without remembering a folder
+        readFolder(null, async () => { const out = []; for (const en of entries) if (en) await walkEntry(en, '', out); return out; }, null);
+      })();
+    });
     const tools = h('div', { class: 'st-tools-row' });
-    stage.replaceChildren(drop, ...(note ? [h('p', { class: 'feedback good st-note' }, note)] : []), tools, list);
+    const noteEl = !note ? null : h('div', { class: 'st-note-box' },
+      h('p', { class: 'feedback show st-note ' + (note.bad ? 'bad' : 'ok'), role: 'status' }, note.bad || note.text),
+      note.retry ? h('button', { class: 'btn', onclick: pickFolderInput }, UI.ilabel('folder', t('Pick the folder another way'))) : null,
+      note.skipped && note.skipped.length ? h('details', { class: 'st-skipped' }, h('summary', {}, note.skipped.length === 1 ? t('1 file skipped') : t('{n} files skipped', { n: note.skipped.length })),
+        h('ul', {}, note.skipped.slice(0, 60).map(x => h('li', {}, h('b', {}, x.path), ' ', h('span', { class: 'muted' }, x.why))),
+          note.skipped.length > 60 ? h('li', { class: 'muted' }, t('and {n} more', { n: note.skipped.length - 60 })) : null)) : null);
+    // the folder read last, to read again
+    const folderRow = h('div', { class: 'st-folder' });
+    DB.meta('folder').then(f => {
+      if (!f) return;
+      const when = new Date(f.at).toLocaleString(document.documentElement.lang || undefined, { dateStyle: 'medium', timeStyle: 'short' });
+      folderRow.append(Icons.el('folder', 22),
+        h('div', { class: 'st-folder-main' }, h('b', {}, f.name), h('span', { class: 'muted' }, f.count === 1 ? t('1 file · last read {when}', { when }) : t('{n} files · last read {when}', { n: f.count, when }))),
+        h('button', { class: 'btn', onclick: updateFolder, title: f.handle ? null : t('The browser asks you to pick the folder again.') }, UI.ilabel('again', t('Update from the folder'))),
+        h('button', { class: 'btn ghost', onclick: async () => { await DB.dropMeta('folder').catch(() => {}); folderRow.remove(); } }, t('Forget the folder')));
+    }).catch(() => {});
+    stage.replaceChildren(drop, folderRow, ...(noteEl ? [noteEl] : []), tools, list);
     let recs = [];
     try { recs = await DB.all(); } catch (e) { list.append(h('p', { class: 'muted' }, t('This browser keeps no scores (private mode?).'))); }
     // many songs: find one by name, sorted by name or by when it was last opened
@@ -272,7 +474,7 @@
     while (S.parts.length < info.parts.length) S.parts.push(defaults(info).parts[S.parts.length]);
     S.parts.length = info.parts.length;
     R.settings = S;
-    R.updated = Date.now();
+    R.updated = R.edited = Date.now();
     return DB.put(R).catch(e => alert(t('The score could not be saved on this device:') + ' ' + e.message));
   }
 

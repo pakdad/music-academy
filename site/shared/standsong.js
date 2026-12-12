@@ -140,6 +140,7 @@
     R.title = song.meta.title || R.title;
     R.composer = song.meta.artist || song.meta.composer || '';
     R.capo = fileCapo();
+    R.edited = Date.now();
     moverFor = null;
     return save();
   }

@@ -842,6 +842,16 @@ input[type=range] { min-height: 32px; }
 .st-tools-row:empty { display: none; }
 .st-search { flex: 1 1 260px; max-width: 420px; }
 .st-note { margin: 0; }
+.st-note-box { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; }
+.st-note-box .feedback { text-align: left; min-height: 0; }
+.st-skipped summary { cursor: pointer; color: var(--muted); }
+.st-skipped ul { margin: 6px 0 0; padding-left: 20px; font-size: 14px; max-height: 40vh; overflow: auto; }
+.st-skipped li { margin: 2px 0; overflow-wrap: anywhere; }
+.st-folder { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; padding: 2px 4px; color: var(--accent); }
+.st-folder:empty { display: none; }
+.st-folder-main { flex: 1 1 200px; display: flex; flex-direction: column; color: var(--ink); min-width: 0; }
+.st-folder-main b { overflow-wrap: anywhere; }
+.st-folder-main .muted { font-size: 14px; }
 .st-song-item b::before { content: "♪ "; color: var(--accent); }
 .sg-bar .sg-secs { min-width: 3.2em; text-align: center; font-variant-numeric: tabular-nums; }
 .sg-bar .sg-key { min-width: 7.5em; text-align: center; }

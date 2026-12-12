@@ -83,6 +83,13 @@ symbols, repeats, voltas and D.S./D.C. (playback follows them). Scores stay on t
   Opening a file again updates its songs and keeps their key, capo and speed (`shared/chordpro.js` reads the
   text, `shared/standsong.js` draws it). On a tablet or phone the file picker also reaches Nextcloud and other cloud
   apps.
+- **Open a folder** brings in every song and score in a folder and its subfolders at once (for example a Nextcloud
+  folder kept offline on a tablet); other files are passed over, and what couldn't be read is listed.
+  **Update from the folder** reads it again later: new and changed files come in, unchanged ones (same size and
+  date) aren't read at all, and a song or score changed here since it came from the folder keeps your version.
+  Chrome and Edge remember the folder itself (a handle in IndexedDB), so Update needs no picking; Safari and
+  Firefox pick it again. Reading a parent or a subfolder of the folder read before finds the same files, not new
+  ones. A folder can also be dropped on the page.
 
 Drawing is done by [OpenSheetMusicDisplay](https://opensheetmusicdisplay.org/) (loaded only on this page, cached for
 offline use). The timeline (`shared/standplay.js`) is read from OSMD's own iterator, so what you see and what you
