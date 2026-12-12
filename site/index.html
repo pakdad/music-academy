@@ -81,6 +81,8 @@
       el.append(h('button', { role: 'tab', 'aria-selected': id === instrument ? 'true' : 'false', class: 'instr-btn' + (id === instrument ? ' on' : ''), disabled: !live,
         onclick: () => { instrument = id; UI.store.set('instrument', id); tabs(); drills(); } }, Icons.el(icon, 26), h('span', {}, label)));
     }
+    // the music stand: its own page, for scores of any instrument
+    if (ED.audience === 'adult') el.append(h('a', { class: 'instr-btn instr-link', href: '/stand/' }, Icons.el('stand', 26), h('span', {}, t('Music stand'))));
   }
 
   // pages for both instruments open on the one chosen here

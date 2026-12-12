@@ -3,6 +3,7 @@
 //
 //   const r = await Importer.fromFile(file)   → { piece, report: { notes, bars, simplified, warnings: [...] } }
 //   Importer.toMidi(piece)                    → Uint8Array (a standard MIDI file)
+//   await Importer.unzip(arrayBuffer)         → { names, read(name) → text } (a zip, e.g. compressed MusicXML)
 //
 // What gets simplified, so the piece can be shown and played here: each hand becomes one line of notes and chords
 // (notes that start together form a chord), timing is rounded to sixteenth notes, tied and too-long notes end at the
@@ -370,5 +371,5 @@
     return new Uint8Array([...head, ...tracks.flat()]);
   }
 
-  self.Importer = { fromFile, fromMidi, fromMusicXml, parseMidi, toMidi, encodeHand };
+  self.Importer = { fromFile, fromMidi, fromMusicXml, parseMidi, toMidi, encodeHand, unzip };
 })();

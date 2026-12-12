@@ -1,0 +1,659 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#17161a">
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="icon" href="/icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<link rel="stylesheet" href="/shared/app.css">
+<script src="/shared/edition.js"></script>
+<script src="/shared/i18n-de.js"></script>
+<script src="/shared/i18n.js"></script>
+<title>Music stand</title>
+</head>
+<body class="stand-page">
+<div id="app"></div>
+<script src="/shared/theory.js"></script>
+<script src="/shared/audio.js"></script>
+<script src="/shared/input.js"></script>
+<script src="/shared/keyboard.js"></script>
+<script src="/shared/icons.js"></script>
+<script src="/shared/ui.js"></script>
+<script src="/shared/guitar.js"></script>
+<script src="/shared/mic.js"></script>
+<script src="/shared/importer.js"></script>
+<script src="/shared/musicxml.js"></script>
+<script src="/shared/standplay.js"></script>
+<script src="/shared/glyphs.js"></script>
+<script src="/shared/chordbook.js"></script>
+<script src="/shared/chordpro.js"></script>
+<script src="/shared/standsong.js"></script>
+<script src="/shared/standedit.js"></script>
+<script src="/shared/toolbox.js"></script>
+<script>
+// The music stand: your own scores (MusicXML) to read, hear and practise, and to edit; and songs with chords
+// (ChordPro, or chords written over the lyrics) to read in any key with autoscroll (shared/standsong.js).
+//   Practice (the default)  every part can be shown or hidden, heard or silent, louder or softer; choose the parts you
+//                           play yourself (piano: MIDI or the on-screen keys; guitar: the microphone), then
+//                           Wait for me, Play along or Listen, with the score scrolling along. Practice edits change
+//                           the tempo, the key (transpose), the names, and loop a few bars.
+//   Edit notes              the notation editor (shared/standedit.js): notes, rests, bars, key, time and clef.
+// Scores are kept on this device (IndexedDB); export them as MusicXML. Drawn by OpenSheetMusicDisplay (vendor/osmd).
+(() => {
+  const { h } = UI;
+  const ED = self.EDITION || {};
+  const page = UI.page({ drill: 'stand', title: t('Music stand'), hud: false, tools: ['mic', 'midi', 'keyboard'], keyboard: { lo: 36, hi: 96 }, onSettings() {} });
+  const stage = page.el.prompt.parentElement;
+  const SAMPLES = [
+    { file: '/stand/samples/ode-to-joy.musicxml', title: () => t('Ode to Joy'), about: () => t('Melody, piano and guitar (with tab and chord symbols)') },
+    { file: '/stand/samples/amazing-grace.cho', title: () => 'Amazing Grace', about: () => t('Song with chords (ChordPro)') },
+  ];
+
+  // ---------- the scores on this device ----------
+  const DB = (() => {
+    let dbp = null;
+    const open = () => (dbp ||= new Promise((res, rej) => {
+      const r = indexedDB.open((ED.slug || 'music-academy') + '-stand', 1);
+      r.onupgradeneeded = () => r.result.createObjectStore('scores', { keyPath: 'id' });
+      r.onsuccess = () => res(r.result);
+      r.onerror = () => rej(r.error);
+    }));
+    const tx = async (mode, fn) => {
+      const db = await open();
+      return new Promise((res, rej) => {
+        const x = db.transaction('scores', mode), req = fn(x.objectStore('scores'));
+        x.oncomplete = () => res(req && req.result);
+        x.onerror = () => rej(x.error);
+        x.onabort = () => rej(x.error);
+      });
+    };
+    return { all: () => tx('readonly', s => s.getAll()), get: id => tx('readonly', s => s.get(id)), put: r => tx('readwrite', s => s.put(r)), del: id => tx('readwrite', s => s.delete(id)) };
+  })();
+  const ERRORS = {
+    'not-musicxml': () => t('This is not a MusicXML file. Export MusicXML from your notation program (MuseScore, Sibelius, Finale, Dorico, Guitar Pro).'),
+    timewise: () => t('This MusicXML file is stored "timewise"; export it again as normal (partwise) MusicXML.'),
+    'no-notes': () => t('No notes found in this file.'),
+    'not-zip': () => t('This compressed MusicXML (.mxl) file can\'t be opened.'),
+    'too-big': () => t('This file is too big (more than 30 MB).'),
+    'not-song': () => t('This file is neither MusicXML nor a song with chords (ChordPro or text).'),
+  };
+  const errText = e => (e.user && ERRORS[e.message] ? ERRORS[e.message]() : t('The file could not be opened:') + ' ' + (e.message || e));
+
+  function defaults(info) {
+    const instrument = UI.store.get('instrument', 'piano');
+    const firstMine = info.parts.findIndex(p => p.kind === instrument);
+    // a piano written as two parts (right hand, left hand): both are mine
+    const base = s => (s || '').toLowerCase().replace(/\b(right|left|rh|lh|r\.h\.|l\.h\.|rechts|links|upper|lower)\b|[().\d]/g, '').trim();
+    const mineAt = i => i === firstMine || (firstMine >= 0 && instrument === 'piano' && info.parts[i].kind === 'piano' && i <= firstMine + 1 && base(info.parts[i].name) === base(info.parts[firstMine].name));
+    return {
+      mode: 'wait', tempo: 1, transpose: 0, zoom: 1, metronome: false, guide: false, follow: true, loop: { on: false, a: 1, b: 4 },
+      parts: info.parts.map((p, i) => ({ show: true, sound: p.kind === 'drums' ? 'off' : p.kind, vol: 1, mine: mineAt(i), staves: 'all' })),
+    };
+  }
+  async function addScore(doc, filename) {
+    const info = MusicXML.info(doc, filename);
+    const now = Date.now();
+    const rec = { id: now.toString(36) + Math.random().toString(36).slice(2, 6), title: info.title || t('Untitled'), composer: info.composer, parts: info.parts.map(p => p.name),
+      bars: info.bars, xml: MusicXML.serialize(doc), settings: defaults(info), file: filename, created: now, opened: now, updated: now };
+    await DB.put(rec);
+    return rec;
+  }
+  // a song (ChordPro, or chords over lyrics): one record per song in the file. Opening the same file again
+  // brings the songs up to date and keeps their key, capo and speed
+  async function addSongs(buf, filename, known = []) {
+    const text = ChordPro.decode(buf);
+    if (/[\u0000-\u0008\u000e-\u001a]/.test(text.slice(0, 4000))) { const e = new Error('not-song'); e.user = true; throw e; }
+    const kind = ChordPro.kind(text);
+    const songs = ChordPro.split(kind === 'chords-over-lyrics' ? ChordPro.fromChordsOverLyrics(text) : text);
+    const base = filename.replace(/\.[^.]+$/, '').replace(/_/g, ' ').trim() || t('Untitled');
+    const out = { last: null, added: 0, updated: 0 };
+    for (let i = 0; i < songs.length; i++) {
+      let body = songs[i];
+      let sg = ChordPro.parse(body);
+      if (!sg.meta.title) { body = ChordPro.setMeta(body, 'title', songs.length > 1 ? `${base} ${i + 1}` : base); sg = ChordPro.parse(body); }
+      const now = Date.now();
+      const fields = { title: sg.meta.title, composer: sg.meta.artist || sg.meta.composer || '', text: body, capo: parseInt(sg.meta.capo, 10) || 0 };
+      const old = filename && known.find(r => r.kind === 'song' && r.file === filename && (r.part || 0) === i);
+      if (old) {
+        if (old.text !== body) { Object.assign(old, fields, { updated: now }); await DB.put(old); }
+        out.updated++; out.last = old;
+        continue;
+      }
+      const rec = { id: now.toString(36) + Math.random().toString(36).slice(2, 6), kind: 'song', ...fields, parts: [], bars: 0, file: filename, part: i, settings: null, created: now, opened: now, updated: now };
+      await DB.put(rec);
+      known.push(rec);
+      out.added++; out.last = rec;
+    }
+    return out;
+  }
+  const isScoreFile = (name, buf) => {
+    const b = new Uint8Array(buf, 0, Math.min(400, buf.byteLength));
+    return /\.(musicxml|xml|mxl)$/i.test(name) || (b[0] === 0x50 && b[1] === 0x4b) || /^\s*</.test(new TextDecoder().decode(b).replace(/^\uFEFF/, ''));
+  };
+  async function openFiles(files) {
+    let last = null, added = 0, updated = 0;
+    const known = await DB.all().catch(() => []);
+    for (const file of files) {
+      try {
+        const buf = await file.arrayBuffer();
+        if (isScoreFile(file.name, buf)) { const { doc } = await MusicXML.read({ name: file.name, buffer: buf }); last = await addScore(doc, file.name); added++; }
+        else { const r = await addSongs(buf, file.name, known); last = r.last || last; added += r.added; updated += r.updated; }
+      } catch (e) { alert(`${file.name}: ${errText(e)}`); }
+    }
+    if (!last) return;
+    if (added + updated === 1) location.hash = '#' + last.id;
+    else library([added ? t('{n} added', { n: added }) : null, updated ? t('{n} already here, brought up to date', { n: updated }) : null].filter(Boolean).join(' · '));
+  }
+  // phones and tablets grey out files whose type they don't know (.cho), so there every file can be picked
+  const ACCEPT = '.musicxml,.xml,.mxl,.cho,.chopro,.chordpro,.crd,.pro,.chord,.txt,application/vnd.recordare.musicxml+xml,application/vnd.recordare.musicxml,text/plain';
+  const picker = () => {
+    const inp = h('input', { type: 'file', accept: matchMedia('(pointer: coarse)').matches ? null : ACCEPT, multiple: true, style: 'display:none',
+      onchange: () => { openFiles([...inp.files]); inp.remove(); } });
+    document.body.append(inp);
+    inp.click();
+  };
+  const download = (text, name, type) => {
+    const a = h('a', { href: URL.createObjectURL(new Blob([text], { type })), download: name });
+    document.body.append(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+  };
+  const fileName = s => (s || 'score').replace(/[\\/:*?"<>|]+/g, '').trim().replace(/\s+/g, '_') || 'score';
+
+  // ---------- the library ----------
+  async function library(note) {
+    leaveScore();
+    document.title = `${t('Music stand')} · ${ED.name || 'Music Academy'}`;
+    stage.className = 'stage wide st';
+    document.body.classList.remove('st-open', 'st-editing');
+    const list = h('div', { class: 'st-list' });
+    const drop = h('div', { class: 'card st-drop' },
+      h('div', { class: 'st-drop-icon' }, Icons.el('notes', 34)),
+      h('div', {},
+        h('h2', {}, t('Your scores')),
+        h('p', { class: 'muted' }, t('Open MusicXML from MuseScore, Sibelius, Finale, Dorico or Guitar Pro (.musicxml, .xml or .mxl). Hide or mute any part, play your own part along with the others, and the score scrolls with you. Scores stay on this device.')),
+        h('p', { class: 'muted' }, t('Songs with chords open too: ChordPro (.cho, .chopro, .pro) or text with the chords over the lyrics. Read them in any key, with the chord diagrams, while the song scrolls by itself. On a tablet or phone the file picker also reaches Nextcloud and other cloud apps.')),
+        h('div', { class: 'row left' },
+          h('button', { class: 'btn primary', onclick: picker }, UI.ilabel('folder', t('Open a file'))),
+          self.StandEdit && StandEdit.ready ? h('button', { class: 'btn', onclick: () => newScoreDialog() }, UI.ilabel('plus', t('New score'))) : null,
+          h('span', { class: 'muted st-drop-hint' }, t('or drop files here')))));
+    for (const ev of ['dragenter', 'dragover']) drop.addEventListener(ev, e => { e.preventDefault(); drop.classList.add('over'); });
+    for (const ev of ['dragleave', 'drop']) drop.addEventListener(ev, () => drop.classList.remove('over'));
+    drop.addEventListener('drop', e => { e.preventDefault(); openFiles([...e.dataTransfer.files]); });
+    const tools = h('div', { class: 'st-tools-row' });
+    stage.replaceChildren(drop, ...(note ? [h('p', { class: 'feedback good st-note' }, note)] : []), tools, list);
+    let recs = [];
+    try { recs = await DB.all(); } catch (e) { list.append(h('p', { class: 'muted' }, t('This browser keeps no scores (private mode?).'))); }
+    // many songs: find one by name, sorted by name or by when it was last opened
+    const fold = s => (s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+    const items = recs.map(r => ({ r, key: fold(r.title + ' ' + (r.composer || '')), el: h('a', { class: 'card st-item' + (r.kind === 'song' ? ' st-song-item' : ''), href: '#' + r.id },
+      h('div', { class: 'st-item-main' }, h('b', {}, r.title), h('span', { class: 'muted' }, r.composer || '')),
+      h('div', { class: 'st-item-meta muted' }, (r.kind === 'song' ? [t('Song with chords'), r.capo ? t('Capo {n}', { n: r.capo }) : null]
+        : [t('{n} bars', { n: r.bars }), r.parts.filter(Boolean).join(' · ')]).filter(Boolean).join(' · '))) }));
+    const shelf = h('div', { class: 'st-shelf' });
+    const show = () => {
+      const q = fold(search.value.trim()), az = UI.store.get('stand-sort', 'recent') === 'az';
+      const sorted = [...items].sort((a, b) => (az ? a.r.title.localeCompare(b.r.title, undefined, { sensitivity: 'base' }) : b.r.opened - a.r.opened));
+      shelf.replaceChildren(...sorted.filter(x => !q || x.key.includes(q)).map(x => x.el));
+      if (q && !shelf.children.length) shelf.append(h('p', { class: 'muted st-empty' }, t('Nothing found.')));
+    };
+    const search = h('input', { type: 'search', class: 'text st-search', placeholder: t('Find a title or artist'), 'aria-label': t('Find a title or artist'), oninput: show });
+    if (recs.length > 6) tools.append(search, h('select', { class: 'text st-sort', 'aria-label': t('Sort'), onchange: e => { UI.store.set('stand-sort', e.target.value); show(); } },
+      [['recent', t('Recently opened')], ['az', t('A to Z')]].map(([v, label]) => h('option', { value: v, selected: UI.store.get('stand-sort', 'recent') === v }, label))));
+    list.append(shelf);
+    show();
+    if (!recs.length) list.append(h('p', { class: 'muted st-empty' }, t('No scores yet.')));
+    list.append(h('div', { class: 'st-samples' }, h('h3', {}, t('Try a sample')), SAMPLES.map(s => h('button', { class: 'btn ghost st-sample', onclick: async () => {
+      try {
+        const name = s.file.split('/').pop(), buf = await (await fetch(s.file)).arrayBuffer();
+        const r = /\.cho$/.test(name) ? (await addSongs(buf, name, await DB.all())).last : await addScore((await MusicXML.read({ name, buffer: buf })).doc, name);
+        location.hash = '#' + r.id;
+      } catch (e) { alert(errText(e)); }
+    } }, h('b', {}, s.title()), h('span', { class: 'muted' }, ' · ' + s.about())))));
+  }
+
+  // ---------- one score ----------
+  let R = null;          // the library record
+  let doc = null, info = null, S = null;   // the MusicXML, what's in it, its practice settings
+  let osmd = null, tl = null, geo = null, run = null, cur = 0, lastSys = null;
+  const el = {};
+  let osmdLoading = null;
+  const loadOsmd = () => (osmdLoading ||= new Promise((res, rej) => {
+    if (self.opensheetmusicdisplay) return res();
+    const s = h('script', { src: '/vendor/osmd/opensheetmusicdisplay.min.js' });
+    s.onload = res; s.onerror = () => rej(new Error('OpenSheetMusicDisplay did not load'));
+    document.head.append(s);
+  }));
+
+  function leaveScore() {
+    if (self.StandSong) StandSong.close();
+    stopRun();
+    if (self.StandEdit) StandEdit.detach();
+    if (osmd) { try { osmd.clear(); } catch (e) {} }
+    osmd = null; tl = null; geo = null; R = null; doc = null;
+  }
+  async function open(id) {
+    leaveScore();
+    const rec = await DB.get(id).catch(() => null);
+    if (!rec) { location.hash = ''; return; }
+    R = rec;
+    R.opened = Date.now();
+    DB.put(R).catch(() => {});
+    if (R.kind === 'song') {
+      document.title = `${R.title} · ${ED.name || 'Music Academy'}`;
+      stage.className = 'stage wide st';
+      document.body.classList.remove('st-open', 'st-editing');
+      StandSong.open({ rec: R, stage, save: r => DB.put(r).catch(e => alert(t('The score could not be saved on this device:') + ' ' + e.message)), download, fileName,
+        remove: async () => { await DB.del(R.id); location.hash = ''; } });
+      return;
+    }
+    try { doc = MusicXML.parse(R.xml); } catch (e) { alert(errText(e)); location.hash = ''; return; }
+    info = MusicXML.info(doc, R.file);
+    S = Object.assign(defaults(info), R.settings || {});
+    S.parts = info.parts.map((p, i) => Object.assign(defaults(info).parts[i], (R.settings && R.settings.parts || [])[i] || {}));
+    cur = 0;
+    document.title = `${R.title} · ${ED.name || 'Music Academy'}`;
+    stage.className = 'stage wide st';
+    document.body.classList.add('st-open');
+    build();
+    el.score.replaceChildren(h('p', { class: 'muted st-loading' }, t('Loading the score…')));
+    try { await loadOsmd(); } catch (e) { el.score.replaceChildren(h('p', { class: 'feedback bad' }, t('The notation library could not be loaded. Are you offline? Open the music stand once while online.'))); return; }
+    await render(true);
+    if (location.hash.includes('/edit') && self.StandEdit && StandEdit.ready) setEditing(true);
+  }
+  const saveSettings = () => { if (!R) return; R.settings = S; R.updated = Date.now(); DB.put(R).catch(() => {}); };
+  // after a change to the MusicXML itself (names, or the editor): keep it
+  function saveXml() {
+    if (!R) return;
+    R.xml = MusicXML.serialize(doc);
+    info = MusicXML.info(doc, R.file);
+    R.title = info.title || R.title; R.composer = info.composer; R.parts = info.parts.map(p => p.name); R.bars = info.bars;
+    while (S.parts.length < info.parts.length) S.parts.push(defaults(info).parts[S.parts.length]);
+    S.parts.length = info.parts.length;
+    R.settings = S;
+    R.updated = Date.now();
+    return DB.put(R).catch(e => alert(t('The score could not be saved on this device:') + ' ' + e.message));
+  }
+
+  function build() {
+    el.title = h('h2', {});
+    el.composer = h('div', { class: 'muted' });
+    el.meta = h('div', { class: 'st-meta muted' });
+    el.modeSeg = h('div', { class: 'seg st-modes' });
+    const head = h('div', { class: 'card st-head' },
+      h('div', { class: 'st-head-main' },
+        h('a', { class: 'back', href: '#' }, '‹ ' + t('Your scores')),
+        el.title, el.composer, el.meta),
+      h('div', { class: 'st-head-side' },
+        el.modeSeg,
+        h('div', { class: 'row' },
+          h('button', { class: 'btn ghost', onclick: renameDialog }, t('Rename')),
+          h('button', { class: 'btn ghost', onclick: () => download(MusicXML.serialize(doc), fileName(R.title) + '.musicxml', 'application/vnd.recordare.musicxml+xml') }, t('Export MusicXML')),
+          h('button', { class: 'btn ghost danger', onclick: async () => { if (!confirm(t('Delete “{title}” from this device?', { title: R.title }))) return; await DB.del(R.id); location.hash = ''; } }, t('Delete')))));
+    // the transport: sticky, so it stays at hand while the score scrolls
+    el.start = h('button', { class: 'btn primary big st-go', onclick: () => (run ? stopRun(true) : startRun()) });
+    el.practiceSeg = h('div', { class: 'seg' });
+    el.tempoOut = h('span', { class: 'num' });
+    el.tempo = h('input', { type: 'range', min: 25, max: 200, step: 5, 'aria-label': t('Tempo'), oninput: e => { S.tempo = +e.target.value / 100; tempoLabel(); saveSettings(); }, onchange: () => { if (run) startRun(); } });
+    el.bar = h('span', { class: 'num st-barno' });
+    el.status = h('div', { class: 'pstatus st-status', 'aria-live': 'polite' });
+    el.loopOn = h('input', { type: 'checkbox', onchange: e => { S.loop.on = e.target.checked; saveSettings(); if (run) startRun(); } });
+    el.loopA = h('input', { type: 'number', min: 0, class: 'st-num', 'aria-label': t('From bar'), onchange: e => { S.loop.a = +e.target.value; S.loop.on = true; el.loopOn.checked = true; saveSettings(); } });
+    el.loopB = h('input', { type: 'number', min: 0, class: 'st-num', 'aria-label': t('To bar'), onchange: e => { S.loop.b = +e.target.value; S.loop.on = true; el.loopOn.checked = true; saveSettings(); } });
+    const tgl = (key, label) => h('label', { class: 'tgl' }, h('input', { type: 'checkbox', checked: !!S[key], onchange: e => { S[key] = e.target.checked; saveSettings(); if (run && key !== 'follow') startRun(); } }), label);
+    el.practiceBar = h('div', { class: 'controls st-bar' },
+      h('div', { class: 'ctl' }, el.start, el.practiceSeg),
+      h('div', { class: 'ctl tempo' }, h('span', {}, t('Tempo')), el.tempo, el.tempoOut),
+      h('div', { class: 'ctl st-where' }, h('span', {}, t('Bar')), el.bar,
+        h('span', { class: 'ctl st-loop' }, h('label', { class: 'tgl' }, el.loopOn, t('Loop bars')), el.loopA, h('span', { class: 'muted' }, '–'), el.loopB,
+          h('button', { class: 'linkbtn', onclick: () => { const o = tl && tl.occs[tl.steps[cur] ? tl.steps[cur].occ : 0]; if (!o) return; S.loop = { on: true, a: o.number, b: o.number + 3 }; el.loopA.value = S.loop.a; el.loopB.value = S.loop.b; el.loopOn.checked = true; saveSettings(); } }, t('from here')))),
+      h('div', { class: 'ctl st-toggles' }, tgl('metronome', t('Metronome')), tgl('follow', t('Scroll along'))),
+      el.status);
+    // what I play on, and the key
+    el.instrSeg = h('div', { class: 'seg' });
+    el.transOut = h('span', { class: 'num st-trans' });
+    el.playRow = h('div', { class: 'st-play' },
+      h('div', { class: 'ctl' }, h('span', {}, t('I play on')), el.instrSeg),
+      h('div', { class: 'ctl' }, h('span', {}, t('Transpose')),
+        h('button', { class: 'btn ghost st-step', onclick: () => transpose(-1), 'aria-label': t('Down a semitone') }, '−'), el.transOut,
+        h('button', { class: 'btn ghost st-step', onclick: () => transpose(1), 'aria-label': t('Up a semitone') }, '+')),
+      h('div', { class: 'ctl' }, h('span', {}, t('Size')),
+        h('button', { class: 'btn ghost st-step', onclick: () => zoom(-0.1), 'aria-label': t('Smaller') }, '−'),
+        h('button', { class: 'btn ghost st-step', onclick: () => zoom(0.1), 'aria-label': t('Larger') }, '+')),
+      h('div', { class: 'ctl' }, tgl('guide', t('My part sounds quietly too'))));
+    el.parts = h('div', { class: 'st-parts-rows' });
+    el.partsBox = h('details', { class: 'card block st-parts', open: !S.seen },
+      h('summary', {}, h('b', {}, t('Parts and settings')), h('span', { class: 'muted' }, ' · ' + t('show, sound, what you play, key and size'))), el.playRow, el.parts);
+    if (!S.seen) { S.seen = true; saveSettings(); }
+    el.result = h('div', { class: 'st-result' });
+    el.editBar = h('div', { class: 'st-editbar', hidden: true });
+    el.score = h('div', { class: 'st-osmd' });
+    el.cursor = h('div', { class: 'st-cursor', hidden: true });
+    el.wrap = h('div', { class: 'card st-score' }, el.score, el.cursor);
+    el.wrap.addEventListener('click', onScoreClick);
+    stage.replaceChildren(head, el.practiceBar, el.editBar, el.partsBox, el.result, el.wrap);
+    document.documentElement.style.setProperty('--st-top', ((document.querySelector('.bar') || {}).offsetHeight || 60) + 'px');
+    drawHead(); drawControls(); drawParts();
+  }
+  function drawHead() {
+    el.title.textContent = R.title;
+    el.composer.textContent = R.composer || '';
+    el.meta.textContent = [t('{n} bars', { n: info.bars }), info.parts.length === 1 ? t('1 part') : t('{n} parts', { n: info.parts.length })].join(' · ');
+    el.modeSeg.hidden = !(self.StandEdit && StandEdit.ready);
+    el.modeSeg.replaceChildren(...[['practice', t('Practice')], ['edit', t('Edit notes')]].map(([id, label]) =>
+      h('button', { class: (id === 'edit') === !!(self.StandEdit && StandEdit.active()) ? 'on' : '', onclick: () => setEditing(id === 'edit') }, label)));
+  }
+  const tempoLabel = () => {
+    const bpm = tl && tl.steps[cur] ? Math.round(tl.steps[cur].bpm * S.tempo) : null;
+    el.tempoOut.textContent = `${Math.round(S.tempo * 100)} %` + (bpm ? ` · ♩ = ${bpm}` : '');
+  };
+  function drawControls() {
+    el.tempo.value = Math.round(S.tempo * 100);
+    tempoLabel();
+    el.practiceSeg.replaceChildren(...[['wait', t('Wait for me')], ['play', t('Play along')], ['listen', t('Listen')]].map(([id, label]) =>
+      h('button', { class: S.mode === id ? 'on' : '', onclick: () => { S.mode = id; saveSettings(); drawControls(); if (run) startRun(); } }, label)));
+    el.start.replaceChildren(run ? UI.ilabel('stop', t('Stop')) : UI.ilabel('play', t('Start')));
+    el.loopOn.checked = !!S.loop.on; el.loopA.value = S.loop.a; el.loopB.value = S.loop.b;
+    const instrument = UI.store.get('instrument', 'piano');
+    el.instrSeg.replaceChildren(...[['piano', t('Piano'), t('MIDI or the keys below')], ['guitar', t('Guitar'), t('microphone')]].map(([id, label, how]) =>
+      h('button', { class: instrument === id ? 'on' : '', title: how, onclick: () => { UI.store.set('instrument', id); stopRun(); drawControls(); keysFor(); } }, label)));
+    el.transOut.textContent = S.transpose > 0 ? '+' + S.transpose : String(S.transpose);
+    document.body.classList.toggle('st-guitar', instrument === 'guitar');
+    status();
+  }
+  function status(text) {
+    if (text != null) { el.status.textContent = text; return; }
+    const mineParts = S.parts.filter(p => p.mine).length;
+    el.status.textContent = S.mode === 'listen' ? t('Hear the parts that sound, with the score following.')
+      : !mineParts ? t('Tick “I play” on the part you play below, or choose Listen.')
+        : S.mode === 'wait' ? t('Play your notes when they light up; the music waits for you.') : t('Count in, then play your part with the others. Every note is judged.');
+  }
+
+  // the parts: shown, heard (which sound, how loud), and played by me
+  const SOUNDS = () => [['piano', t('Piano')], ['guitar', t('Guitar')], ['bass', t('Bass guitar')], ['melody', t('Held tone')], ['off', t('Silent')]];
+  function drawParts() {
+    el.parts.replaceChildren(...info.parts.map((p, i) => {
+      const ps = S.parts[i];
+      const name = h('input', { type: 'text', class: 'text st-pname', value: p.name || t('Part {n}', { n: i + 1 }), 'aria-label': t('Name'),
+        onchange: async e => { stopRun(); MusicXML.setPartName(doc, i, e.target.value.trim()); await saveXml(); await render(true); drawHead(); } });
+      const sound = h('select', { class: 'st-sound', 'aria-label': t('Sound'), onchange: e => { ps.sound = e.target.value; saveSettings(); if (run) startRun(); } },
+        SOUNDS().map(([v, label]) => h('option', { value: v, selected: ps.sound === v }, label)));
+      const vol = h('input', { type: 'range', min: 0, max: 150, step: 5, value: Math.round(ps.vol * 100), 'aria-label': t('Volume'), class: 'st-vol', oninput: e => { ps.vol = +e.target.value / 100; saveSettings(); }, onchange: () => { if (run) startRun(); } });
+      const show = h('label', { class: 'tgl' }, h('input', { type: 'checkbox', checked: ps.show, onchange: async e => {
+        if (!e.target.checked && S.parts.filter(x => x.show).length <= 1) { e.target.checked = true; return; } // one part at least
+        ps.show = e.target.checked; saveSettings(); stopRun(); await render(); } }), t('Show'));
+      const mine = h('label', { class: 'tgl st-mine' }, h('input', { type: 'checkbox', checked: ps.mine, disabled: p.kind === 'drums', onchange: e => { ps.mine = e.target.checked; saveSettings(); stopRun(); drawParts(); status(); keysFor(); } }), t('I play'));
+      const staves = p.staves >= 2 && !(p.tab && p.staves === 2) ? h('select', { class: 'st-staves', 'aria-label': t('Which staff'), onchange: e => { ps.staves = e.target.value; saveSettings(); stopRun(); keysFor(); } },
+        [['all', t('Both hands')], ['upper', t('Right hand (upper staff)')], ['lower', t('Left hand (lower staff)')]].map(([v, label]) => h('option', { value: v, selected: ps.staves === v }, label))) : null;
+      return h('div', { class: 'st-prow' + (ps.mine ? ' mine' : '') + (ps.show ? '' : ' hidden-part') },
+        h('div', { class: 'st-pcell' }, name, h('span', { class: 'muted st-pkind' }, p.tab ? t('with tab') : '')),
+        h('div', { class: 'st-pcell' }, show, sound, vol),
+        h('div', { class: 'st-pcell' }, mine, ps.mine ? staves : null));
+    }));
+  }
+  function renameDialog() {
+    const ti = h('input', { type: 'text', class: 'text', value: R.title });
+    const co = h('input', { type: 'text', class: 'text', value: R.composer || '', placeholder: t('Composer') });
+    const dlg = h('dialog', { class: 'sheet' },
+      h('h2', {}, t('Rename')),
+      h('div', { class: 'sheet-body' },
+        h('div', { class: 'field' }, h('div', { class: 'field-label' }, t('Title')), ti),
+        h('div', { class: 'field' }, h('div', { class: 'field-label' }, t('Composer')), co)),
+      h('div', { class: 'sheet-actions' },
+        h('button', { class: 'btn ghost', onclick: () => dlg.close() }, t('Cancel')),
+        h('button', { class: 'btn primary', onclick: async () => {
+          MusicXML.setTitle(doc, ti.value.trim() || R.title);
+          MusicXML.setComposer(doc, co.value.trim());
+          dlg.close();
+          await saveXml(); drawHead(); await render();
+        } }, t('Save'))));
+    dlg.addEventListener('close', () => dlg.remove());
+    document.body.append(dlg);
+    dlg.showModal();
+  }
+
+  // ---------- drawing ----------
+  let rendering = Promise.resolve();
+  const baseZoom = () => Math.max(0.55, Math.min(1, (el.wrap.clientWidth || 1000) / 1050));
+  // load the MusicXML again (after edits) or only draw it again (shown parts, size, key)
+  function render(reload = false) {
+    rendering = rendering.then(async () => {
+      if (!R) return;
+      const O = self.opensheetmusicdisplay;
+      if (!osmd) osmd = new O.OpenSheetMusicDisplay(el.score, { backend: 'svg', autoResize: false, drawTitle: false, drawSubtitle: false, drawComposer: false, drawLyricist: false, drawCredits: false, drawPartNames: true, disableCursor: true, pageFormat: 'Endless' });
+      el.score.querySelectorAll('.st-loading').forEach(x => x.remove());
+      try {
+        if (reload || !osmd.Sheet) { await osmd.load(MusicXML.serialize(doc)); tl = null; }
+        // while editing: every part, as written
+        const editing = !!(self.StandEdit && StandEdit.active());
+        osmd.Sheet.Instruments.forEach((inst, i) => { inst.Visible = editing || !S.parts[i] || S.parts[i].show; });
+        const tr = editing ? 0 : S.transpose;
+        if (tr || osmd.TransposeCalculator) {
+          if (!osmd.TransposeCalculator) osmd.TransposeCalculator = new O.TransposeCalculator();
+          osmd.Sheet.Transpose = tr;
+          osmd.updateGraphic();
+        }
+        osmd.Zoom = baseZoom() * S.zoom;
+        osmd.render();
+      } catch (e) {
+        el.score.replaceChildren(h('p', { class: 'feedback bad' }, t('This score could not be drawn:') + ' ' + (e.message || e)));
+        return;
+      }
+      if (!tl) tl = StandPlay.timeline(osmd);
+      geo = StandPlay.geometry(osmd, tl, el.wrap);
+      lastSys = null;
+      cur = Math.min(cur, Math.max(0, tl.steps.length - 1));
+      placeCursor(cur);
+      keysFor();
+      tempoLabel();
+      if (self.StandEdit && StandEdit.active()) StandEdit.rendered();
+    });
+    return rendering;
+  }
+  async function transpose(d) {
+    S.transpose = Math.max(-12, Math.min(12, S.transpose + d));
+    saveSettings(); stopRun(); drawControls();
+    await render();
+  }
+  async function zoom(d) {
+    S.zoom = Math.max(0.5, Math.min(2, Math.round((S.zoom + d) * 10) / 10));
+    saveSettings(); stopRun();
+    await render();
+  }
+  let resizeTimer = null, lastWidth = 0;
+  addEventListener('resize', () => {
+    clearTimeout(resizeTimer);
+    resizeTimer = setTimeout(() => { if (osmd && el.wrap && Math.abs(el.wrap.clientWidth - lastWidth) > 20 && !run) { lastWidth = el.wrap.clientWidth; render(); } }, 250);
+  });
+
+  // the cursor, between two moments when it can; the score scrolls to keep it in view
+  function placeCursor(i, sec = null) {
+    if (!geo || !tl) return;
+    if (self.StandEdit && StandEdit.active()) { el.cursor.hidden = true; return; }
+    const g = geo.at(i);
+    if (!g) { el.cursor.hidden = true; return; }
+    let x = g.x;
+    const s = tl.steps[i], n = tl.steps[i + 1];
+    if (sec != null && n && n.sec > s.sec) {
+      const g2 = geo.at(i + 1);
+      if (g2 && g2.sys === g.sys && g2.x > g.x) x = g.x + (g2.x - g.x) * Math.max(0, Math.min(1, (sec - s.sec) / (n.sec - s.sec)));
+    }
+    el.cursor.hidden = false;
+    el.cursor.style.transform = `translate(${Math.round(x - 3)}px, ${Math.round(g.top)}px)`;
+    el.cursor.style.height = Math.round(g.bottom - g.top) + 'px';
+    const o = tl.occs[s.occ];
+    el.bar.textContent = o ? t('{a} of {b}', { a: o.number, b: info.bars }) : '';
+    if (g.sys !== lastSys) {
+      lastSys = g.sys;
+      if (run && S.follow) follow(g);
+    }
+  }
+  function follow(g) {
+    const top = el.wrap.getBoundingClientRect().top + g.top;
+    const sticky = getComputedStyle(el.practiceBar).position === 'sticky';
+    const head = (document.querySelector('.bar') || { offsetHeight: 60 }).offsetHeight + (sticky ? el.practiceBar.offsetHeight : 0) + 16;
+    const keys = document.body.classList.contains('st-guitar') ? 0 : (page.el.keys.offsetHeight || 0);
+    const room = innerHeight - keys;
+    if (top < head || top + (g.bottom - g.top) > room - 20 || top > head + room * 0.45) scrollTo({ top: scrollY + top - head - 8, behavior: 'smooth' });
+  }
+  function onScoreClick(e) {
+    if (!geo || (self.StandEdit && StandEdit.active())) return;
+    const r = el.wrap.getBoundingClientRect();
+    const i = geo.stepAt(e.clientX - r.left, e.clientY - r.top, cur);
+    if (i == null) return;
+    cur = i;
+    placeCursor(cur);
+    if (run) startRun();
+  }
+
+  // ---------- playing and practising ----------
+  const marked = new Set();
+  function mark(note, cls) {
+    const g = osmd && note && osmd.EngravingRules.GNote(note.note || note);
+    if (!g) return;
+    let targets = [];
+    try { targets = (g.getNoteheadSVGs && g.getNoteheadSVGs()) || []; } catch (e) { targets = []; }
+    if (!targets.length && g.getSVGGElement) targets = [g.getSVGGElement()].filter(Boolean);
+    for (const x of targets) { x.classList.remove('st-cur', 'st-good', 'st-off', 'st-bad'); if (cls) { x.classList.add('st-' + cls); marked.add(x); } }
+  }
+  function clearMarks() { for (const x of marked) x.classList.remove('st-cur', 'st-good', 'st-off', 'st-bad'); marked.clear(); }
+  // the on-screen keyboard spans the notes I play
+  function keysFor() {
+    if (!page.kb || !tl) return;
+    const mine = tl.notes.filter(n => S.parts[n.part] && S.parts[n.part].mine).map(n => n.midi + S.transpose);
+    if (!mine.length) return;
+    const lo = Math.max(21, Math.min(...mine) - 3), hi = Math.min(108, Math.max(...mine) + 3);
+    page.kb.setRange(Math.min(lo, hi - 24), Math.max(hi, lo + 24));
+  }
+  function range() {
+    if (!S.loop.on) return { from: cur, until: null, loop: false };
+    const a = tl.occs.find(o => o.number === S.loop.a);
+    const b = a && tl.occs.find(o => o.i >= a.i && o.number === S.loop.b);
+    if (!a || !b) { status(t('Bars {a} to {b} are not in this score.', { a: S.loop.a, b: S.loop.b })); return null; }
+    const next = tl.occs[b.i + 1];
+    return { from: a.step, until: next ? next.step : null, loop: true };
+  }
+  async function startRun() {
+    stopRun();
+    if (!tl || !tl.steps.length) return;
+    const instrument = UI.store.get('instrument', 'piano');
+    const mode = S.mode !== 'listen' && !S.parts.some(p => p.mine) ? 'listen' : S.mode;
+    const rg = range();
+    if (!rg) return;
+    Sound.unlock();
+    if (mode !== 'listen' && instrument === 'guitar') {
+      if (!(await Mic.start())) { status(t('The microphone is needed to hear your guitar.')); return; }
+      Mic.wantChroma(true);
+    }
+    clearMarks();
+    el.result.replaceChildren();
+    const startAt = rg.from;
+    run = StandPlay.start({
+      tl, mode, from: rg.from, until: rg.until, loop: rg.loop, tempo: S.tempo, transpose: S.transpose, parts: S.parts,
+      metronome: S.metronome, guide: S.guide, instrument, latency: instrument === 'guitar' ? 0 : (UI.prefs.latency || 0),
+      onPos: (i, sec) => { cur = i; placeCursor(i, sec); },
+      onMark: mark,
+      onWait: ms => { if (!page.kb) return; page.kb.clear(); if (ms && instrument === 'piano') ms.forEach(m => page.kb.mark(m, 'hint')); },
+      onCount: n => { if (n > 0) status(t('Count in: {n}', { n })); else if (el.status.dataset.counting) status(); el.status.dataset.counting = n > 0 ? '1' : ''; },
+      onRound: () => clearMarks(),
+      onWrong: m => { if (m != null && page.kb && instrument === 'piano') { page.kb.mark(m, 'bad'); setTimeout(() => page.kb && page.kb.clear(), 350); } },
+      onEnd: r => { finished(r, mode); cur = startAt; placeCursor(cur); },
+    });
+    run.mode = mode; run.instrument = instrument;
+    document.body.classList.add('st-running');
+    if (mode !== 'listen') status();
+    drawControls();
+  }
+  function stopRun(byUser) {
+    document.body.classList.remove('st-running');
+    if (run) {
+      run.stop();
+      if (run.instrument === 'guitar' && run.mode !== 'listen') Mic.wantChroma(false);
+      run = null;
+      if (page.kb) page.kb.clear();
+      if (byUser) status(t('Stopped. Start again when you are ready.'));
+    }
+    if (el.start) el.start.replaceChildren(UI.ilabel('play', t('Start')));
+  }
+  function finished(r, mode) {
+    stopRun();
+    if (mode === 'listen') { status(); return; }
+    let score, lines;
+    if (mode === 'wait') {
+      score = r.steps ? Math.round(r.clean / r.steps * 100) : 0;
+      lines = [t('{a} of {b} steps without a slip', { a: r.clean, b: r.steps }), r.wrong === 1 ? t('1 wrong note') : t('{n} wrong notes', { n: r.wrong })];
+    } else {
+      const mean = r.offsets.length ? r.offsets.reduce((a, b) => a + b, 0) / r.offsets.length : 0;
+      score = r.total ? Math.max(0, Math.round((r.onTime + 0.6 * (r.hit - r.onTime)) / r.total * 100 - r.wrong)) : 0;
+      lines = [t('{a} of {b} notes played ({p} %)', { a: r.hit, b: r.total, p: r.total ? Math.round(r.hit / r.total * 100) : 0 }),
+        t('{n} on time', { n: r.onTime }),
+        r.hit ? (Math.abs(mean) < 12 ? t('right on the beat') : mean > 0 ? t('{n} ms late on average (dragging)', { n: Math.round(mean) }) : t('{n} ms early on average (rushing)', { n: Math.round(-mean) })) : '',
+        r.wrong === 1 ? t('1 wrong note') : t('{n} wrong notes', { n: r.wrong })].filter(Boolean);
+    }
+    el.result.replaceChildren(h('div', { class: 'card result-card' },
+      h('div', { class: 'big-score' }, score + ' %'),
+      h('ul', {}, lines.map(l => h('li', {}, l))),
+      h('button', { class: 'btn primary', onclick: () => startRun() }, UI.ilabel('again', t('Again')))));
+    status();
+  }
+
+  // input: the piano (MIDI or the on-screen keys) or the guitar (the microphone)
+  Input.on(e => { if (e.type === 'on' && run && run.instrument === 'piano') run.input({ midi: e.midi, time: e.time }); });
+  const chordContext = time => run && (run.mode === 'wait' ? run.waitingFor() >= 2 : run.chordAt(time) >= 2);
+  Mic.on('note', n => { if (run && run.instrument === 'guitar' && run.mode !== 'listen' && !chordContext(n.time)) run.input({ midi: n.midi, time: n.time }); });
+  Mic.on('onset', o => {
+    if (!run || run.instrument !== 'guitar' || run.mode === 'listen' || !chordContext(o.time)) return;
+    const r0 = run;
+    setTimeout(() => { if (run === r0) run.input({ chroma: Mic.chromaBetween(o.time, o.time + 220), time: o.time }); }, 260);
+  });
+  addEventListener('keydown', e => {
+    if (!R || R.kind === 'song' || e.target.closest?.('dialog, input, select, textarea') || (self.StandEdit && StandEdit.active())) return;
+    if (e.code === 'Space') { e.preventDefault(); run ? stopRun(true) : startRun(); }
+  });
+  document.addEventListener('visibilitychange', () => { if (document.hidden && run) stopRun(true); });
+
+  // ---------- the editor ----------
+  function setEditing(on) {
+    if (!self.StandEdit || !osmd) return;
+    stopRun();
+    if (on) StandEdit.attach(editorContext());
+    else StandEdit.detach();
+    document.body.classList.toggle('st-editing', on);
+    el.practiceBar.hidden = on; el.partsBox.hidden = on; el.result.hidden = on;
+    el.editBar.hidden = !on;
+    el.cursor.hidden = on;
+    const base = location.hash.replace(/\/edit$/, '');
+    history.replaceState(null, '', on ? base + '/edit' : base);
+    drawHead();
+    render(!on); // editing: every part, as written; back to practising: the timeline again
+  }
+  function editorContext() {
+    return {
+      get doc() { return doc; }, set doc(d) { doc = d; },
+      get osmd() { return osmd; }, get settings() { return S; }, wrap: el.wrap, bar: el.editBar, page,
+      save: saveXml, render: () => render(true), done: () => setEditing(false),
+      drawHead: () => { info = MusicXML.info(doc, R.file); R.title = info.title || R.title; drawHead(); },
+    };
+  }
+  function newScoreDialog() {
+    if (!self.StandEdit) return;
+    StandEdit.newScoreDialog(async newDoc => {
+      const r = await addScore(newDoc, '');
+      location.hash = '#' + r.id + '/edit';
+    });
+  }
+
+  const route = () => {
+    const id = decodeURIComponent(location.hash.slice(1)).replace(/\/edit$/, '');
+    if (!id) return library();
+    if (R && R.id === id) return;
+    open(id);
+  };
+  addEventListener('hashchange', route);
+  self.__state = () => ({ R, S, doc, osmd, tl, geo, run, cur, el }); // for the end-to-end test
+  route();
+})();
+</script>
+</body>
+</html>

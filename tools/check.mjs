@@ -14,7 +14,7 @@ const SITE = path.join(ROOT, 'site');
 const ctx = { self: {} };
 vm.createContext(ctx);
 ctx.TextDecoder = TextDecoder; ctx.TextEncoder = TextEncoder;
-for (const f of ['theory', 'glyphs', 'staff', 'score', 'pieces', 'drills', 'importer', 'guitar', 'chordbook', 'progressions']) vm.runInContext(fs.readFileSync(path.join(SITE, 'shared', f + '.js'), 'utf8'), ctx, { filename: f + '.js' });
+for (const f of ['theory', 'glyphs', 'staff', 'score', 'pieces', 'drills', 'importer', 'guitar', 'chordbook', 'progressions', 'chordpro']) vm.runInContext(fs.readFileSync(path.join(SITE, 'shared', f + '.js'), 'utf8'), ctx, { filename: f + '.js' });
 const T = ctx.self.Theory, Staff = ctx.self.Staff;
 
 let failed = 0, passed = 0;
@@ -402,6 +402,40 @@ for (const p of ctx.self.PIECES) {
   if (problems > 30) console.error(`  … and ${problems - 30} more`);
 }
 
+// ---------- ChordPro songs: reading, keys, and chords moved with the spelling a player expects ----------
+{
+  const CP = ctx.self.ChordPro, CB = ctx.self.ChordBook;
+  const sample = CP.parse(fs.readFileSync(path.join(SITE, 'stand', 'samples', 'amazing-grace.cho'), 'utf8'));
+  eq([sample.meta.title, sample.meta.key, sample.meta.time, sample.sections.filter(x => x.kind === 'verse').map(x => x.label)], ['Amazing Grace', 'G', '3/4', ['Verse 1', 'Verse 2', 'Verse 3']], 'the sample song reads');
+  eq(sample.chords, ['G', 'C', 'D', 'Em', 'D7'], 'the sample song\'s chords, in order');
+  for (const c of sample.chords) eq(!!CB.parse(CP.ascii(CP.chord(c))) && CB.guitar(CB.chord(...Object.values(CB.parse(CP.ascii(CP.chord(c)))))).length > 0, true, `the sample's ${c} has a guitar shape`);
+  const l = CP.parse('A[G]mazing [*rit.]grace [C/E]how').sections[0].lines[0];
+  eq(l.segs, [{ chord: null, text: 'A' }, { chord: 'G', text: 'mazing ' }, { annot: 'rit.', text: 'grace ' }, { chord: 'C/E', text: 'how' }], 'a lyric line: chords, an annotation');
+  const sp = CP.parse('{t: Song}\n{soc: Refrain}\n[Am]la\n\n{eoc}\n{chorus}\n{sot}\ne|--0--|\n{eot}\n# a remark\n{c: Twice}\n{title-piano: no}');
+  eq([sp.meta.title, sp.sections.map(x => x.kind + ':' + x.label + ':' + x.lines.map(y => y.type).join(','))], ['Song', ['chorus:Refrain:lyrics', 'plain::chorus', 'tab::pre', 'plain::comment']], 'directives, short forms, sections, remarks, selectors');
+  const A = s => { const c = CP.chord(s); return c && CP.ascii(c); };
+  eq([A('F#m7b5/C#'), A('Bb9#11'), A('Esus4'), A('Ebm'), A('(G)'), CP.chord('N.C.')], ['F#m7b5/C#', 'Bb9#11', 'Esus4', 'Ebm', 'G', null], 'chords as written');
+  const g = CP.parse('[H7]a [Fis]b [B]c [Es]d [Asus4]e [Esus]f [Bb]g');
+  eq([g.german, g.chords.map(c => CP.ascii(CP.chord(c, true))).join(' ')], [true, 'B7 F# Bb Eb Asus4 Esus Bb'], 'German chord names (H, Fis, B = B♭, Es)');
+  const song = CP.parse('{key: G}\n[G]a [A#dim]b [Bm]c [C]d [D7/F#]e [Eb]f [F]g');
+  const moved = n => { const mv = CP.shifter(song, n); return song.chords.map(c => CP.ascii(mv(c))).join(' '); };
+  eq(moved(2), 'A Cdim C#m D E7/G# F G', 'G up a tone to A: B♯ is written C, borrowed chords keep their flats');
+  eq(moved(1), 'Ab Bdim Cm Db Eb7/G E Gb', 'G up a semitone is A♭, not G♯ (F♭ is written E)');
+  eq(moved(-1), 'F# Adim A#m B C#7/F D E', 'G down a semitone is F♯ (E♯ is written F)');
+  eq(moved(12), 'G A#dim Bm C D7/F# Eb F', 'an octave leaves the chords as written');
+  const key = s => { const k = CP.keyOf(CP.parse(s)); return k && [T.name(T.note(k.tonic.step, k.tonic.alter, 4), { ascii: true }), k.minor, k.guessed]; };
+  eq([key('{key: Bbm}'), key('{key: D-Dur}'), key('{key: fis-Moll}'), key('[Em]x [C]y'), key('{key: C major}\n[A]x'), key('{key: Cmaj7}\n[A]x')], [['Bb', true, false], ['D', false, false], ['F#', true, false], ['E', true, true], ['C', false, false], ['A', false, true]], 'keys written and guessed');
+  const mk = (k, n) => { const r = CP.moveKey(CP.parseKey(k), n); return T.name(T.note(r.tonic.step, r.tonic.alter, 4), { ascii: true }) + (r.minor ? 'm' : ''); };
+  eq([mk('C', 6), mk('Am', 6), mk('E', 6), mk('F', 1), mk('Dm', 1)], ['F#', 'Ebm', 'Bb', 'F#', 'Ebm'], 'a moved key takes the spelling with fewer sharps or flats');
+  eq(CP.fromChordsOverLyrics('[Verse 1]\nG        C       D\nHere is a line of words\n\nChorus:\nAm   F   C   G  x2\n'),
+    '{comment: Verse 1}\n[G]Here is a[C] line of[D] words\n\n{comment: Chorus}\n[Am] [F] [C] [G] x2\n', 'chords over lyrics become ChordPro');
+  eq([CP.kind('G  C\nsome words here'), CP.kind('[G]some [C]words'), CP.kind('[Chorus]\nwords only'), CP.kind('{title: x}')], ['chords-over-lyrics', 'chordpro', 'text', 'chordpro'], 'what kind of text a file is');
+  eq([CP.setMeta('{t: A}\n{artist: B}\nx', 'title', 'New'), CP.setMeta('{title: A}\nx', 'artist', 'Who'), CP.setMeta('{title: A}\n{capo: 2}\nx', 'capo', '')],
+    ['{title: New}\n{artist: B}\nx', '{title: A}\n{artist: Who}\nx', '{title: A}\nx'], 'setting a directive');
+  eq(CP.split('{title: One}\nla\n{new_song}\n{title: Two}\nlu').map(x => CP.parse(x).meta.title), ['One', 'Two'], 'two songs in one file');
+  eq([CP.decode(new Uint8Array([0xef, 0xbb, 0xbf, 0x48, 0xc3, 0xa4])), CP.decode(new Uint8Array([0x48, 0xe4]))], ['Hä', 'Hä'], 'UTF-8 and Windows-1252 files');
+}
+
 // ---------- German: every text the pages show has a translation ----------
 {
   const de = { self: {} };
@@ -410,7 +444,8 @@ for (const p of ctx.self.PIECES) {
   const DE = de.self.I18N_DE || {};
   const keys = new Map(); // key -> where
   const walkAll = dir => fs.readdirSync(dir, { withFileTypes: true }).flatMap(d => d.isDirectory() ? walkAll(path.join(dir, d.name)) : [path.join(dir, d.name)]);
-  for (const f of walkAll(SITE).filter(f => /\.(html|js)$/.test(f) && !/i18n(-de)?\.js$/.test(f))) {
+  // vendor/ holds other people's libraries (minified): no texts of ours
+  for (const f of walkAll(SITE).filter(f => /\.(html|js)$/.test(f) && !/i18n(-de)?\.js$/.test(f) && !path.relative(SITE, f).startsWith('vendor' + path.sep))) {
     const src = fs.readFileSync(f, 'utf8');
     for (const m of src.matchAll(/(?<![\w.])t\(\s*'((?:[^'\\]|\\.)*)'/g)) keys.set(m[1].replace(/\\'/g, "'"), path.relative(SITE, f));
     for (const m of src.matchAll(/data-t>([^<]+)</g)) keys.set(m[1].trim(), path.relative(SITE, f));

@@ -3,11 +3,12 @@
 importScripts('/shared/drills.js');
 
 const CACHE = 'music-academy-dev';
-const SHARED = ['edition', 'i18n', 'i18n-de', 'icons', 'toolbox', 'theory', 'glyphs', 'staff', 'score', 'pieces', 'importer', 'chordbook', 'progressions', 'audio', 'input', 'keyboard', 'ui', 'chordinput', 'transport', 'guitar', 'mic', 'gplayer', 'drills'].map(f => `/shared/${f}.js`);
+const SHARED = ['edition', 'i18n', 'i18n-de', 'icons', 'toolbox', 'theory', 'glyphs', 'staff', 'score', 'pieces', 'importer', 'chordbook', 'progressions', 'audio', 'input', 'keyboard', 'ui', 'chordinput', 'transport', 'guitar', 'mic', 'gplayer', 'drills', 'musicxml', 'standplay', 'standedit', 'chordpro', 'standsong'].map(f => `/shared/${f}.js`);
 const CORE = [
   '/', '/manifest.webmanifest', '/icon.svg', '/icon-192.png', '/icon-512.png', '/apple-touch-icon.png',
   '/shared/app.css', ...SHARED,
   ...self.DRILLS.map(d => '/' + d.path),
+  '/stand/', '/stand/samples/ode-to-joy.musicxml', '/stand/samples/amazing-grace.cho', '/vendor/osmd/opensheetmusicdisplay.min.js',
 ];
 
 self.addEventListener('install', event => {

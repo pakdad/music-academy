@@ -1,0 +1,29 @@
+{title: Amazing Grace}
+{artist: John Newton (words, 1779)}
+{composer: Traditional ("New Britain")}
+{key: G}
+{time: 3/4}
+{duration: 2:30}
+
+{comment: Slowly, three beats to the bar}
+
+{start_of_verse: Verse 1}
+A[G]mazing grace, how [C]sweet the [G]sound
+That saved a wretch like [D]me;
+I [G]once was lost, but [C]now am [G]found,
+Was [Em]blind, but [D7]now I [G]see.
+{end_of_verse}
+
+{start_of_verse: Verse 2}
+'Twas [G]grace that taught my [C]heart to [G]fear,
+And grace my fears re[D]lieved;
+How [G]precious did that [C]grace ap[G]pear
+The [Em]hour I [D7]first be[G]lieved.
+{end_of_verse}
+
+{start_of_verse: Verse 3}
+Through [G]many dangers, [C]toils and [G]snares,
+I have already [D]come;
+'Tis [G]grace hath brought me [C]safe thus [G]far,
+And [Em]grace will [D7]lead me [G]home.
+{end_of_verse}

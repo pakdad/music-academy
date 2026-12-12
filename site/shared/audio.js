@@ -2,6 +2,7 @@
 // Nothing to download: every sound is made on the device.
 //   Sound.note(60)                      middle C
 //   Sound.chord([48, 64, 67, 72], { at: 1 })
+//   Sound.pluck(52) · Sound.tone(67, { dur: 2 })   a guitar string · a held melody tone
 //   Sound.enabled = false               (the 🔊 button)
 (function () {
   let ctx = null, master = null;
@@ -149,5 +150,41 @@
     order.forEach((m, i) => pluck(m, { when: t + i * spread, dur, vel: vel * (dir === 'up' ? 0.8 : 1) }));
   }
 
-  self.Sound = { enabled: true, feedback: true, note, chord, sequence, tick, click, pluck, strum, perfAt, context: () => audio(), unlock: () => audio() };
+  // a held tone for a melody (a voice, strings, a wind): two soft oscillators, a slow attack and vibrato that sets in
+  function tone(m, { at = 0, when = null, dur = 1, vel = 0.6 } = {}) {
+    if (!Sound.enabled) return;
+    const c = audio();
+    const t = when ?? c.currentTime + 0.02 + at;
+    const f0 = hz(m), d = Math.max(0.08, dur);
+    const out = c.createGain(), lp = c.createBiquadFilter();
+    lp.type = 'lowpass';
+    lp.frequency.value = Math.min(7000, f0 * 5);
+    lp.Q.value = 0.7;
+    const peak = vel * 0.2;
+    out.gain.setValueAtTime(0.0001, t);
+    out.gain.linearRampToValueAtTime(peak, t + Math.min(0.05, d / 3));
+    out.gain.setTargetAtTime(peak * 0.75, t + 0.06, 0.25);
+    out.gain.setTargetAtTime(0.0001, t + d, 0.05);
+    lp.connect(out).connect(master);
+    const lfo = c.createOscillator(), depth = c.createGain();
+    lfo.frequency.value = 5.3;
+    depth.gain.setValueAtTime(0, t);
+    depth.gain.linearRampToValueAtTime(f0 * 0.004, t + Math.min(0.6, d * 0.7));
+    lfo.connect(depth);
+    for (const [type, level, detune] of [['sawtooth', 0.3, -4], ['triangle', 0.75, 4]]) {
+      const o = c.createOscillator(), g = c.createGain();
+      o.type = type;
+      o.frequency.value = f0;
+      o.detune.value = detune;
+      depth.connect(o.frequency);
+      g.gain.value = level;
+      o.connect(g).connect(lp);
+      o.start(t);
+      o.stop(t + d + 0.4);
+    }
+    lfo.start(t);
+    lfo.stop(t + d + 0.4);
+  }
+
+  self.Sound = { enabled: true, feedback: true, note, chord, sequence, tick, click, pluck, strum, tone, perfAt, context: () => audio(), unlock: () => audio() };
 })();

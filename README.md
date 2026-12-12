@@ -47,6 +47,48 @@ progressions in that key; the chords of the key light up around it with their nu
 explains the order of sharps and flats and the enharmonic keys. The **quiz** asks for a signature, a relative key or
 a fifth up or down, with the names on the circle or hidden until you've answered.
 
+### Music stand
+
+A page of its own (**Music stand** next to Piano and Guitar on the home page) for whole scores with several parts.
+Open MusicXML (.musicxml, .xml, .mxl) from MuseScore, Sibelius, Finale, Dorico or Guitar Pro, or try the sample (Ode to
+Joy for melody, piano and guitar with tab; Amazing Grace as a song with chords). The score is drawn in full, as written: every part and staff, tab, chord
+symbols, repeats, voltas and D.S./D.C. (playback follows them). Scores stay on the device (IndexedDB).
+
+- **Parts**: show or hide each part, give it a sound (piano, guitar, bass, a held tone, or silent) and a volume,
+  rename it, and tick the part you play. A piano part can be played with both hands or one staff only; a piano
+  written as two parts (right, left) counts as one. The music stand picks your part by itself from the instrument
+  you play.
+- **Wait for me** stops at each of your notes until you play them; **Play along** counts in a full bar and judges
+  every note for pitch and timing; **Listen** plays all parts with the cursor. Tempo 25–200 %, loop any bars
+  (repeats count), metronome, transpose ±12 (the score is redrawn in the new key), size. Click a note to start there.
+- **Piano** through MIDI or the on-screen keys (they span your part's range and light up the next notes).
+  **Guitar** through the microphone: single notes by pitch class, strummed chords by their sound.
+- The score **scrolls with you**. On a phone only Stop, the bar and the count-in stay pinned while it plays.
+- **Edit notes** switches to a notation editor that works like MuseScore: click a note or rest, then type A–G for
+  the pitch, 1–7 for the note value (5 = quarter), `.` dot, `0` rest, ↑ ↓ semitone, Ctrl+↑ ↓ octave, Shift+A–G or
+  Alt+2–9 for chord notes, T tie, S slur, Delete, Ctrl+Z / Ctrl+Y. **N** is note input: type the notes or play them
+  on MIDI (keys played together make a chord), and it carries on through the bars, tying across bar lines. The
+  toolbar does the same by touch, plus bars (insert, add, delete), key, time signature, tempo, clef, chord symbols,
+  lyrics, dynamics, articulations and the parts (add, order, remove). **New score** starts from scratch (instruments,
+  key, time, tempo, bars). A guitar part with a tab staff keeps its tab in step (strings chosen before are kept).
+  The editor changes the MusicXML itself (`shared/standedit.js`), so everything it doesn't touch stays as it was.
+- **Songs with chords** open in the same library: ChordPro (.cho, .chopro, .chordpro, .crd, .pro) or plain text
+  with the chords written over the lyrics (turned into ChordPro on the way in; several songs in one file and German
+  chord names such as H and Fis are understood). The song shows its chords above the lyrics, in any key (the chords
+  are respelled for the new key: A♭ rather than G♯, never B♯ or F♭) and, on guitar, with any capo, keeping the
+  sound. Chord diagrams for guitar or piano come from the chord book (tap a chord to hear it), and the page
+  suggests the capo with the fewest barre chords. **Scroll** takes the whole song in the time from `{duration}` or
+  one you set; Space starts and stops it, a page-turn pedal (Page down / Page up or → / ←) turns pages, and the
+  screen stays on while it scrolls. **Edit text** fixes the song with a live preview; **Export ChordPro** saves it.
+  Opening a file again updates its songs and keeps their key, capo and speed (`shared/chordpro.js` reads the
+  text, `shared/standsong.js` draws it). On a tablet or phone the file picker also reaches Nextcloud and other cloud
+  apps.
+
+Drawing is done by [OpenSheetMusicDisplay](https://opensheetmusicdisplay.org/) (loaded only on this page, cached for
+offline use). The timeline (`shared/standplay.js`) is read from OSMD's own iterator, so what you see and what you
+hear agree, repeats included. `shared/musicxml.js` reads .mxl, keeps names and titles in the file, and writes it
+back out (**Export MusicXML**).
+
 ### Guitar
 
 The guitar course listens through the **microphone** (pitch detection with YIN, note onsets, and the pitch classes
@@ -189,3 +231,7 @@ The code is under the [MIT License](LICENSE).
 
 Music symbols: [Bravura](https://github.com/steinbergmedia/bravura) by Steinberg Media Technologies GmbH, under the
 SIL Open Font License 1.1 (`site/shared/BRAVURA-OFL.txt`). Only the outlines of the symbols used are included.
+
+The music stand draws scores with [OpenSheetMusicDisplay](https://github.com/opensheetmusicdisplay/opensheetmusicdisplay)
+3.0.0 (BSD 3-Clause, `site/vendor/osmd/LICENSE.txt`), which bundles [VexFlow](https://github.com/0xfe/vexflow) 1.2.93
+(MIT, `site/vendor/osmd/VEXFLOW-LICENSE.txt`) and JSZip (MIT, `site/vendor/osmd/opensheetmusicdisplay.min.js.LICENSE.txt`).
