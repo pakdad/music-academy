@@ -771,7 +771,9 @@ input[type=range] { min-height: 32px; }
 .st-osmd { width: 100%; }
 .st-loading { padding: 30px; text-align: center; }
 .st-cursor { position: absolute; left: 0; top: 0; width: 6px; border-radius: 3px; background: var(--accent); opacity: .55; pointer-events: none; will-change: transform; }
-/* the score's ink follows the page's colours (dark mode, black & white) */
+/* the score's ink follows the page's colours (dark mode, black & white). Noteheads, stems, beams and clefs come
+   without a colour of their own and take the drawing's, which is black by an inline style: hence !important */
+.st-osmd svg { fill: var(--ink) !important; }
 .st-osmd svg [fill="#000000"], .st-osmd svg [fill="#000"], .st-osmd svg [fill="black"] { fill: var(--ink); }
 .st-osmd svg [stroke="#000000"], .st-osmd svg [stroke="#000"], .st-osmd svg [stroke="black"] { stroke: var(--ink); }
 .st-osmd svg text { fill: var(--ink); }
@@ -782,6 +784,9 @@ input[type=range] { min-height: 32px; }
 .st-osmd svg .st-off, .st-osmd svg .st-off path { fill: var(--warn) !important; stroke: var(--warn) !important; }
 .st-osmd svg .st-bad, .st-osmd svg .st-bad path { fill: var(--bad) !important; stroke: var(--bad) !important; }
 .st-result:empty { display: none; }
+.st-result-x, .st-full-tools { display: none; }
+.st-full-btn { min-height: 40px; padding: 6px 12px; margin-left: auto; font-size: 14px; }
+.tgl:has(input:disabled) { opacity: .5; cursor: default; }
 @media (max-width: 560px) {
   .st-drop { flex-direction: column; }
   .st-head-side { align-items: flex-start; }
@@ -794,6 +799,39 @@ input[type=range] { min-height: 32px; }
   .st-bar .ctl.tempo input { width: 110px; }
   .st-bar .ctl > span:first-child { min-width: 0; }
 }
+
+/* full screen: the notes, and one slim row of controls */
+.st-full .bar, .st-full .st-head, .st-full .st-parts, .st-full .fab, .st-full .st-bar .st-loop, .st-full:not(.st-full-keys) .keys { display: none; }
+.no-keyboard .st-full.st-full-keys:not(.st-guitar) .keys { display: block; }
+.st-full .stage.wide { max-width: none; padding: 0; gap: 0; }
+.st-full .st-score { border-radius: 0; box-shadow: none; }
+.st-full .st-bar { position: sticky; top: 0; flex-wrap: nowrap; gap: 4px 16px; padding: 4px max(10px, env(safe-area-inset-right)) 4px max(10px, env(safe-area-inset-left)); border-radius: 0; box-shadow: none; border-bottom: 1px solid var(--line); overflow-x: auto; scrollbar-width: none; }
+.st-full .st-bar::-webkit-scrollbar { display: none; }
+.st-full .st-bar > * { flex: none; }
+.st-full .st-bar .ctl, .st-full .st-bar .seg { flex-wrap: nowrap; }
+.st-full .st-bar .ctl > span:first-child:not(.num) { display: none; }
+.st-full .st-bar .st-go { min-height: 40px; min-width: 0; padding: 6px 14px; font-size: 16px; }
+.st-full .st-bar .seg button { min-height: 38px; padding: 6px 10px; }
+.st-full .st-bar .tgl { min-height: 40px; }
+.st-full .st-bar .tempo input { width: 110px; }
+.st-full .st-full-tools { display: flex; gap: 4px; }
+.st-full .st-fkeys { display: inline-flex; width: 44px; min-height: 36px; }
+.st-full .st-fkeys.on { color: var(--accent); border-color: var(--accent); background: var(--accent-soft); }
+.st-full.st-guitar .st-fkeys { display: none; }
+.st-full .st-full-btn { min-width: 44px; padding: 6px 10px; position: sticky; right: 0; background: var(--paper); }
+/* messages (the count-in, "Stopped") float over the notes for a moment */
+.st-full .st-bar .st-status { display: none; }
+.st-full .st-bar .st-status.st-say { display: block; position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); z-index: 6; min-height: 0; width: max-content; max-width: 90vw; padding: 8px 18px; border-radius: 999px; background: var(--ink); color: var(--paper); font-size: 16px; }
+.st-full .st-result { position: fixed; right: 16px; bottom: 16px; z-index: 6; max-width: min(420px, calc(100vw - 32px)); }
+.st-full .st-result .result-card { position: relative; border: 1px solid var(--line); }
+.st-full .st-result-x { display: inline-flex; position: absolute; top: 6px; right: 6px; }
+/* less room: first what is rarely changed while playing goes (it stays in the normal view) */
+@media (max-width: 1340px) { .st-full .st-bar .st-toggles .tgl:not(.st-metro) { display: none; } }
+@media (max-width: 1140px) { .st-full .st-bar .tempo input { display: none; } .st-full .st-bar .ctl.tempo .num { min-width: 0; } }
+@media (max-width: 980px) { .st-full .st-bar { gap: 4px 10px; } .st-full .st-bar .st-where { display: none; } }
+@media (max-width: 900px) { .st-full .st-bar .tempo { display: none; } }
+@media (max-width: 720px) { .st-full .st-bar .seg, .st-full .st-fkeys { display: none; } }
+@media (max-width: 560px) { body:not(.st-full):not(.st-running) .st-bar { position: relative; top: 0; } body:not(.st-full) .st-full-btn { position: absolute; top: 12px; right: 10px; min-height: 44px; } }
 
 /* the notation editor (music stand) */
 .st-editbar { position: sticky; top: var(--st-top, 60px); z-index: 4; align-self: stretch; display: flex; flex-direction: column; gap: 6px; padding: 8px 12px; background: var(--paper); border-radius: 18px; box-shadow: var(--shadow); }

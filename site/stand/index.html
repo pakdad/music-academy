@@ -431,6 +431,7 @@
   function leaveScore() {
     if (self.StandSong) StandSong.close();
     stopRun();
+    if (full) setFull(false);
     if (self.StandEdit) StandEdit.detach();
     if (osmd) { try { osmd.clear(); } catch (e) {} }
     osmd = null; tl = null; geo = null; R = null; doc = null;
@@ -504,13 +505,23 @@
     el.loopA = h('input', { type: 'number', min: 0, class: 'st-num', 'aria-label': t('From bar'), onchange: e => { S.loop.a = +e.target.value; S.loop.on = true; el.loopOn.checked = true; saveSettings(); } });
     el.loopB = h('input', { type: 'number', min: 0, class: 'st-num', 'aria-label': t('To bar'), onchange: e => { S.loop.b = +e.target.value; S.loop.on = true; el.loopOn.checked = true; saveSettings(); } });
     const tgl = (key, label) => h('label', { class: 'tgl' }, h('input', { type: 'checkbox', checked: !!S[key], onchange: e => { S[key] = e.target.checked; saveSettings(); if (run && key !== 'follow') startRun(); } }), label);
+    // the clicks come and go while the music plays on
+    el.metro = h('input', { type: 'checkbox', checked: !!S.metronome, onchange: e => { S.metronome = e.target.checked; saveSettings(); if (run && run.metronome) run.metronome(S.metronome); } });
+    el.metroTgl = h('label', { class: 'tgl st-metro' }, el.metro, t('Metronome'));
+    const sizer = () => [h('button', { class: 'btn ghost st-step', onclick: () => zoom(-0.1), 'aria-label': t('Smaller') }, '−'),
+      h('button', { class: 'btn ghost st-step', onclick: () => zoom(0.1), 'aria-label': t('Larger') }, '+')];
+    // only in full screen: the size, the keys, and the way back
+    el.fullKeys = h('button', { class: 'btn ghost st-step st-fkeys', title: t('On-screen keyboard'), 'aria-label': t('On-screen keyboard'), onclick: () => { UI.store.set('stand-full-keys', !UI.store.get('stand-full-keys', false)); drawFull(); } }, Icons.el('keyboard', 22));
+    el.fullBtn = h('button', { class: 'btn ghost st-full-btn', onclick: () => setFull(!full) });
     el.practiceBar = h('div', { class: 'controls st-bar' },
       h('div', { class: 'ctl' }, el.start, el.practiceSeg),
       h('div', { class: 'ctl tempo' }, h('span', {}, t('Tempo')), el.tempo, el.tempoOut),
       h('div', { class: 'ctl st-where' }, h('span', {}, t('Bar')), el.bar,
         h('span', { class: 'ctl st-loop' }, h('label', { class: 'tgl' }, el.loopOn, t('Loop bars')), el.loopA, h('span', { class: 'muted' }, '–'), el.loopB,
           h('button', { class: 'linkbtn', onclick: () => { const o = tl && tl.occs[tl.steps[cur] ? tl.steps[cur].occ : 0]; if (!o) return; S.loop = { on: true, a: o.number, b: o.number + 3 }; el.loopA.value = S.loop.a; el.loopB.value = S.loop.b; el.loopOn.checked = true; saveSettings(); } }, t('from here')))),
-      h('div', { class: 'ctl st-toggles' }, tgl('metronome', t('Metronome')), tgl('follow', t('Scroll along'))),
+      h('div', { class: 'ctl st-toggles' }, el.metroTgl, tgl('follow', t('Scroll along'))),
+      h('div', { class: 'ctl st-full-tools' }, ...sizer(), el.fullKeys),
+      el.fullBtn,
       el.status);
     // what I play on, and the key
     el.instrSeg = h('div', { class: 'seg' });
@@ -520,9 +531,7 @@
       h('div', { class: 'ctl' }, h('span', {}, t('Transpose')),
         h('button', { class: 'btn ghost st-step', onclick: () => transpose(-1), 'aria-label': t('Down a semitone') }, '−'), el.transOut,
         h('button', { class: 'btn ghost st-step', onclick: () => transpose(1), 'aria-label': t('Up a semitone') }, '+')),
-      h('div', { class: 'ctl' }, h('span', {}, t('Size')),
-        h('button', { class: 'btn ghost st-step', onclick: () => zoom(-0.1), 'aria-label': t('Smaller') }, '−'),
-        h('button', { class: 'btn ghost st-step', onclick: () => zoom(0.1), 'aria-label': t('Larger') }, '+')),
+      h('div', { class: 'ctl' }, h('span', {}, t('Size')), ...sizer()),
       h('div', { class: 'ctl' }, tgl('guide', t('My part sounds quietly too'))));
     el.parts = h('div', { class: 'st-parts-rows' });
     el.partsBox = h('details', { class: 'card block st-parts', open: !S.seen },
@@ -536,8 +545,46 @@
     el.wrap.addEventListener('click', onScoreClick);
     stage.replaceChildren(head, el.practiceBar, el.editBar, el.partsBox, el.result, el.wrap);
     document.documentElement.style.setProperty('--st-top', ((document.querySelector('.bar') || {}).offsetHeight || 60) + 'px');
-    drawHead(); drawControls(); drawParts();
+    drawHead(); drawControls(); drawParts(); drawFull();
   }
+
+  // ---------- full screen: the notes and one slim row of controls ----------
+  // The browser's own full screen where there is one (an iPhone has none: there the page's bars still go)
+  let full = false, lock = null;
+  function drawFull() {
+    document.body.classList.toggle('st-full', full);
+    document.body.classList.toggle('st-full-keys', full && !!UI.store.get('stand-full-keys', false));
+    if (!el.fullBtn) return;
+    const label = full ? t('Leave full screen') : t('Full screen');
+    el.fullBtn.replaceChildren(Icons.el(full ? 'shrink' : 'expand', 20), ...(full ? [] : [label]));
+    el.fullBtn.title = label; el.fullBtn.setAttribute('aria-label', label);
+    el.fullKeys.classList.toggle('on', document.body.classList.contains('st-full-keys'));
+  }
+  function setFull(on) {
+    if (on === full) return;
+    full = on;
+    const root = document.documentElement, now = document.fullscreenElement || document.webkitFullscreenElement;
+    const fn = on ? root.requestFullscreen || root.webkitRequestFullscreen : document.exitFullscreen || document.webkitExitFullscreen;
+    if (fn && on === !now) try { const p = fn.call(on ? root : document); if (p && p.catch) p.catch(() => {}); } catch (e) {}
+    drawFull();
+    awake();
+    refit();
+    if (osmd && geo) { lastSys = null; placeCursor(cur); }
+  }
+  // the screen stays on in full screen: the hands are on the instrument
+  async function awake() {
+    try {
+      if (full && !lock && navigator.wakeLock) {
+        lock = await navigator.wakeLock.request('screen');
+        lock.addEventListener('release', () => { lock = null; });
+      }
+      if (!full && lock) await lock.release();
+    } catch (e) {}
+  }
+  for (const ev of ['fullscreenchange', 'webkitfullscreenchange'])
+    document.addEventListener(ev, () => { if (full && !(document.fullscreenElement || document.webkitFullscreenElement)) setFull(false); });
+  document.addEventListener('visibilitychange', () => { if (!document.hidden && full) awake(); });
+
   function drawHead() {
     el.title.textContent = R.title;
     el.composer.textContent = R.composer || '';
@@ -557,6 +604,9 @@
       h('button', { class: S.mode === id ? 'on' : '', onclick: () => { S.mode = id; saveSettings(); drawControls(); if (run) startRun(); } }, label)));
     el.start.replaceChildren(run ? UI.ilabel('stop', t('Stop')) : UI.ilabel('play', t('Start')));
     el.loopOn.checked = !!S.loop.on; el.loopA.value = S.loop.a; el.loopB.value = S.loop.b;
+    // waiting has no steady beat to click
+    el.metro.disabled = S.mode === 'wait';
+    el.metroTgl.title = S.mode === 'wait' ? t('The metronome clicks in Play along and Listen.') : '';
     const instrument = UI.store.get('instrument', 'piano');
     el.instrSeg.replaceChildren(...[['piano', t('Piano'), t('MIDI or the keys below')], ['guitar', t('Guitar'), t('microphone')]].map(([id, label, how]) =>
       h('button', { class: instrument === id ? 'on' : '', title: how, onclick: () => { UI.store.set('instrument', id); stopRun(); drawControls(); keysFor(); } }, label)));
@@ -564,8 +614,12 @@
     document.body.classList.toggle('st-guitar', instrument === 'guitar');
     status();
   }
+  let sayTimer = 0;
   function status(text) {
-    if (text != null) { el.status.textContent = text; return; }
+    // in full screen only messages show, for a moment (the hints below stay in the normal view)
+    clearTimeout(sayTimer);
+    el.status.classList.toggle('st-say', text != null);
+    if (text != null) { el.status.textContent = text; sayTimer = setTimeout(() => el.status.classList.remove('st-say'), 2500); return; }
     const mineParts = S.parts.filter(p => p.mine).length;
     el.status.textContent = S.mode === 'listen' ? t('Hear the parts that sound, with the score following.')
       : !mineParts ? t('Tick “I play” on the part you play below, or choose Listen.')
@@ -626,7 +680,7 @@
       if (!osmd) osmd = new O.OpenSheetMusicDisplay(el.score, { backend: 'svg', autoResize: false, drawTitle: false, drawSubtitle: false, drawComposer: false, drawLyricist: false, drawCredits: false, drawPartNames: true, disableCursor: true, pageFormat: 'Endless' });
       el.score.querySelectorAll('.st-loading').forEach(x => x.remove());
       try {
-        if (reload || !osmd.Sheet) { await osmd.load(MusicXML.serialize(doc)); tl = null; }
+        if (reload || !osmd.Sheet) { await osmd.load(MusicXML.serialize(doc)); tl = null; marks.clear(); }
         // while editing: every part, as written
         const editing = !!(self.StandEdit && StandEdit.active());
         osmd.Sheet.Instruments.forEach((inst, i) => { inst.Visible = editing || !S.parts[i] || S.parts[i].show; });
@@ -645,6 +699,9 @@
       if (!tl) tl = StandPlay.timeline(osmd);
       geo = StandPlay.geometry(osmd, tl, el.wrap);
       lastSys = null;
+      lastWidth = el.wrap.clientWidth;
+      marked.clear();
+      for (const [n, cls] of marks) paint(n, cls); // the notes are new elements: colour them again
       cur = Math.min(cur, Math.max(0, tl.steps.length - 1));
       placeCursor(cur);
       keysFor();
@@ -663,11 +720,14 @@
     saveSettings(); stopRun();
     await render();
   }
-  let resizeTimer = null, lastWidth = 0;
-  addEventListener('resize', () => {
-    clearTimeout(resizeTimer);
-    resizeTimer = setTimeout(() => { if (osmd && el.wrap && Math.abs(el.wrap.clientWidth - lastWidth) > 20 && !run) { lastWidth = el.wrap.clientWidth; render(); } }, 250);
-  });
+  // the page got wider or narrower: draw the lines again to fit. Not while the music plays (drawing a long
+  // score takes a moment and the sound would stumble): then as soon as it stops
+  let resizeTimer = null, lastWidth = 0, refitLater = false;
+  function refit() {
+    if (!osmd || !geo || Math.abs(el.wrap.clientWidth - lastWidth) <= 20) return;
+    if (run) refitLater = true; else render();
+  }
+  addEventListener('resize', () => { clearTimeout(resizeTimer); resizeTimer = setTimeout(refit, 250); });
 
   // the cursor, between two moments when it can; the score scrolls to keep it in view
   function placeCursor(i, sec = null) {
@@ -710,8 +770,12 @@
   }
 
   // ---------- playing and practising ----------
-  const marked = new Set();
+  const marked = new Set(), marks = new Map(); // the coloured noteheads; the notes and their colours
   function mark(note, cls) {
+    if (note) { if (cls) marks.set(note, cls); else marks.delete(note); }
+    paint(note, cls);
+  }
+  function paint(note, cls) {
     const g = osmd && note && osmd.EngravingRules.GNote(note.note || note);
     if (!g) return;
     let targets = [];
@@ -719,7 +783,7 @@
     if (!targets.length && g.getSVGGElement) targets = [g.getSVGGElement()].filter(Boolean);
     for (const x of targets) { x.classList.remove('st-cur', 'st-good', 'st-off', 'st-bad'); if (cls) { x.classList.add('st-' + cls); marked.add(x); } }
   }
-  function clearMarks() { for (const x of marked) x.classList.remove('st-cur', 'st-good', 'st-off', 'st-bad'); marked.clear(); }
+  function clearMarks() { for (const x of marked) x.classList.remove('st-cur', 'st-good', 'st-off', 'st-bad'); marked.clear(); marks.clear(); }
   // the on-screen keyboard spans the notes I play
   function keysFor() {
     if (!page.kb || !tl) return;
@@ -736,16 +800,21 @@
     const next = tl.occs[b.i + 1];
     return { from: a.step, until: next ? next.step : null, loop: true };
   }
+  let starting = 0;
   async function startRun() {
     stopRun();
     if (!tl || !tl.steps.length) return;
+    Sound.unlock();
+    const me = ++starting;
+    await rendering; // a score being drawn again first
+    if (me !== starting || !tl) return;
     const instrument = UI.store.get('instrument', 'piano');
     const mode = S.mode !== 'listen' && !S.parts.some(p => p.mine) ? 'listen' : S.mode;
     const rg = range();
     if (!rg) return;
-    Sound.unlock();
     if (mode !== 'listen' && instrument === 'guitar') {
       if (!(await Mic.start())) { status(t('The microphone is needed to hear your guitar.')); return; }
+      if (me !== starting) return;
       Mic.wantChroma(true);
     }
     clearMarks();
@@ -768,15 +837,17 @@
     drawControls();
   }
   function stopRun(byUser) {
+    starting++;
     document.body.classList.remove('st-running');
     if (run) {
       run.stop();
       if (run.instrument === 'guitar' && run.mode !== 'listen') Mic.wantChroma(false);
       run = null;
       if (page.kb) page.kb.clear();
-      if (byUser) status(t('Stopped. Start again when you are ready.'));
+      if (byUser) { if (full) status(); else status(t('Stopped. Start again when you are ready.')); }
     }
     if (el.start) el.start.replaceChildren(UI.ilabel('play', t('Start')));
+    if (refitLater) { refitLater = false; refit(); }
   }
   function finished(r, mode) {
     stopRun();
@@ -794,6 +865,7 @@
         r.wrong === 1 ? t('1 wrong note') : t('{n} wrong notes', { n: r.wrong })].filter(Boolean);
     }
     el.result.replaceChildren(h('div', { class: 'card result-card' },
+      h('button', { class: 'btn ghost st-step st-result-x', 'aria-label': t('Close'), onclick: () => el.result.replaceChildren() }, Icons.el('close', 20)),
       h('div', { class: 'big-score' }, score + ' %'),
       h('ul', {}, lines.map(l => h('li', {}, l))),
       h('button', { class: 'btn primary', onclick: () => startRun() }, UI.ilabel('again', t('Again')))));
@@ -811,7 +883,10 @@
   });
   addEventListener('keydown', e => {
     if (!R || R.kind === 'song' || e.target.closest?.('dialog, input, select, textarea') || (self.StandEdit && StandEdit.active())) return;
+    if (e.ctrlKey || e.metaKey || e.altKey) return;
     if (e.code === 'Space') { e.preventDefault(); run ? stopRun(true) : startRun(); }
+    else if (e.key === 'f' || e.key === 'F') setFull(!full);
+    else if (e.key === 'Escape' && full) setFull(false); // where the browser has no full screen of its own
   });
   document.addEventListener('visibilitychange', () => { if (document.hidden && run) stopRun(true); });
 

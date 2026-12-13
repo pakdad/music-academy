@@ -63,6 +63,11 @@ symbols, repeats, voltas and D.S./D.C. (playback follows them). Scores stay on t
   (repeats count), metronome, transpose ±12 (the score is redrawn in the new key), size. Click a note to start there.
 - **Piano** through MIDI or the on-screen keys (they span your part's range and light up the next notes).
   **Guitar** through the microphone: single notes by pitch class, strummed chords by their sound.
+- The **metronome** clicks in Play along and Listen, accented on the first beat; it can be switched on and off
+  while the music plays.
+- **Full screen** (the button, or F) leaves the notes and one slim row of controls: start, mode, tempo, metronome,
+  size, and the on-screen keys if you want them. The screen stays on. Where the browser has no full screen of its
+  own (iPhone), the page's bars still go.
 - The score **scrolls with you**. On a phone only Stop, the bar and the count-in stay pinned while it plays.
 - **Edit notes** switches to a notation editor that works like MuseScore: click a note or rest, then type A–G for
   the pitch, 1–7 for the note value (5 = quarter), `.` dot, `0` rest, ↑ ↓ semitone, Ctrl+↑ ↓ octave, Shift+A–G or

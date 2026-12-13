@@ -194,12 +194,18 @@
       const segs = [{ t0: ctx.currentTime + lead + countIn, a }];
       const segEnd = s => s.t0 + (b - s.a) / f;
       let schedSeg = 0, ni = 0, bi = 0;
-      const clicks = o.metronome ? tl.occs.filter(x => x.endSec > a + EPS && x.sec < b - EPS).flatMap(beats).filter(x => x.sec >= a - EPS && x.sec < b - EPS) : [];
+      const clicks = tl.occs.filter(x => x.endSec > a + EPS && x.sec < b - EPS).flatMap(beats).filter(x => x.sec >= a - EPS && x.sec < b - EPS);
       const expected = [];
       function schedule() {
         const horizon = ctx.currentTime + 0.35;
         for (;;) {
           const s = segs[schedSeg];
+          // the clicks go first and on their own: the next note may be far beyond the horizon while a beat is due
+          for (; bi < clicks.length; bi++) {
+            const when = s.t0 + (clicks[bi].sec - s.a) / f;
+            if (when > horizon) break;
+            if (o.metronome) Sound.click(when, clicks[bi].level, 1);
+          }
           for (; ni < notes.length; ni++) {
             const n = notes[ni], when = s.t0 + (n.sec - s.a) / f;
             if (when > horizon) return;
@@ -207,12 +213,7 @@
             if (sounds(n)) play(parts[n.part].sound, n.midi + tr, { when, dur, vel: vel(n) });
             if (isMine(n)) expected.push({ n, when, midi: n.midi + tr, done: false, seg: schedSeg });
           }
-          for (; bi < clicks.length; bi++) {
-            const when = s.t0 + (clicks[bi].sec - s.a) / f;
-            if (when > horizon) return;
-            Sound.click(when, clicks[bi].level, 0.7);
-          }
-          if (!o.loop || b - a < 0.05) return;
+          if (bi < clicks.length || !o.loop || b - a < 0.05) return;
           segs.push({ t0: segEnd(s), a });
           schedSeg++; ni = 0; bi = 0;
         }
@@ -281,6 +282,7 @@
           scoreHit(x, t);
         },
         stop,
+        metronome: on => { o.metronome = on; },
         chordAt: t => { const x = hitAt(audioOfPerf(t), () => true); return x ? expected.filter(y => !y.done && y.n.step === x.n.step && y.seg === x.seg).length : 0; },
       };
       return run;
