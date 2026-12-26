@@ -1,0 +1,25 @@
+name: Check
+
+# The music theory tests, the staff rendering checks and the page checks (tools/check.mjs), and a build
+# of the adult edition. Nothing is deployed from here: Cloudflare builds and serves the site on its own
+# (see the README, "Deploying"). Runs on GitHub's machines only, so pull requests are fine.
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Check the music theory and the pages
+        run: node tools/check.mjs
+      - name: Build the adult edition
+        run: node tools/build.mjs adult --out dist

@@ -1,5 +1,7 @@
 # Music Academy
 
+**Live: https://music-academy.pakdad.workers.dev**
+
 Music theory practice at the keyboard, for grown-ups who want to **read faster** and **find their bearings in a
 new score quickly**: what key is this in, which notes are these, what are the chords doing?
 
@@ -148,9 +150,8 @@ site/                       everything that gets served (plain HTML, CSS, JavaSc
 editions/<edition>/site.json  an edition: name, audience, instruments
 tools/check.mjs             tests the theory, renders every staff the drills can ask for, parses every page
 tools/build.mjs             builds an edition into dist/<edition>/
-Dockerfile, nginx.conf      the image: check, build, serve with nginx
-deploy/docker-compose.yml   how the homelab runs it
-.github/workflows/          check, build, push to GHCR, deploy on the homelab runner
+Dockerfile, nginx.conf      an image to host it yourself: check, build, serve with nginx
+.github/workflows/          runs the checks on every push and pull request
 ```
 
 **Editions.** The plan is an adult and a children's edition, each for piano and guitar. An edition is a build of the
@@ -226,10 +227,17 @@ docker build -t music-academy . && docker run --rm -p 8082:80 music-academy
 
 ## Deploying
 
-Pushing to `main` runs the checks, builds the image on GitHub, pushes it to `ghcr.io/<owner>/music-academy`, and a
-self-hosted runner on the homelab pulls it and restarts the container (health-checked). A tag `v1.2.0` also
-makes versioned images and a GitHub Release. To roll back, run the workflow by hand with an older `image_tag`.
-The one-time server setup is in [docs/homelab-setup.md](docs/homelab-setup.md).
+Cloudflare builds every push to `main` and serves it at https://music-academy.pakdad.workers.dev:
+
+- build command: `node tools/check.mjs && node tools/build.mjs adult --out dist` (Node 22),
+- output: `dist/`, served as static files; `site/_headers` sets the response headers.
+
+A failed check stops the build, so a broken version never goes out. To roll back, redeploy an earlier build in the
+Cloudflare dashboard. The GitHub workflow runs the same checks on pushes and pull requests.
+
+The site used to live at music-academy.pakdad.com. Progress is kept per web address, so it stayed in the browser
+there: that address now explains the move and offers "Save my progress to a file", which the new site's home page
+loads (Your progress → Load from a file).
 
 ## Support
 
